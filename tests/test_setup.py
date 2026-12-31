@@ -356,6 +356,8 @@ def test_no_shell_file_yet(home, desktop):
 
 def test_not_an_omarchy_desktop(home, desktop):
     (home / ".config/hypr/hyprland.lua").unlink()
+    (home / ".config/omarchy/shell.json").unlink()
+    (home / "default.json").unlink()
     with pytest.raises(Refused, match=r"hyprland\.lua"):
         make(home, desktop).install()
 

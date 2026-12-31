@@ -226,6 +226,9 @@ class Setup:
 
     def installation(self) -> list[Edit]:
         """Everything setup would change, in the order it is written."""
+        hypr = _read(self.hypr)
+        if hypr is None:
+            raise Refused(f"{self.hypr} was not found. The palette needs Omarchy with Hyprland")
         files = dict(screen_files())
         script = f".pragma library\nvar command = {json.dumps(self.command)}\n"
         files["omarchy/Command.js"] = script.encode()
@@ -244,9 +247,6 @@ class Setup:
             raise Refused(f"{self.shell} cannot be read, so the plugin cannot be listed there")
         edits.append(Edit(self.shell, shell, _bytes(listed)))
 
-        hypr = _read(self.hypr)
-        if hypr is None:
-            raise Refused(f"{self.hypr} was not found. The palette needs Omarchy with Hyprland")
         lined = with_line(_text(hypr))
         if lined is None:
             raise Refused(
