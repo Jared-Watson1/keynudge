@@ -41,6 +41,23 @@ def answers_for(adapter):
     return {command: sample(name) for command, name in COMMANDS[adapter].items()}
 
 
+@pytest.fixture(autouse=True)
+def away_from_home(tmp_path_factory, monkeypatch):
+    """No test may see the real home folder or the running desktop."""
+    home = tmp_path_factory.mktemp("home")
+    (home / ".config/ghostty").mkdir(parents=True)
+    (home / ".config/ghostty/config").touch()
+    monkeypatch.setenv("HOME", str(home))
+    for name in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "HYPRLAND_INSTANCE_SIGNATURE"):
+        monkeypatch.delenv(name, raising=False)
+    return home
+
+
+@pytest.fixture
+def home(away_from_home):
+    return away_from_home
+
+
 @pytest.fixture
 def make():
     """Build an adapter that reads its sample, with some answers replaced."""

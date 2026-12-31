@@ -177,3 +177,11 @@ def test_hyprland_older_config_shows_what_runs(make):
     output = {("hyprctl", "binds", "-j"): json.dumps([bind, plain])}
     actions = [h.action for h in make(Hyprland, output).read().hotkeys]
     assert actions == ["exec ghostty --wait", "killactive"]
+
+
+def test_ghostty_without_a_config_does_not_make_one(home):
+    """Asked for its hotkeys, Ghostty writes a config file if there is none."""
+    (home / ".config/ghostty/config").unlink()
+    command = ("ghostty", "+list-keybinds", "--plain", "--default")
+    reading = Ghostty(run=FakeRun({command: "keybind = alt+f4=close_window\n"})).read()
+    assert [h.action for h in reading.hotkeys] == ["Close window"]

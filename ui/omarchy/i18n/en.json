@@ -1,0 +1,23 @@
+{
+  "search": "Search hotkeys...",
+  "heading.all": "All hotkeys",
+  "heading.found": { "one": "%1 hotkey", "other": "%1 hotkeys" },
+  "filter.all": "All apps",
+  "filter.overlaps": "Overlaps",
+  "overlap": "Overlap",
+  "then": "then",
+  "none": "No hotkeys found",
+  "loading": "Reading your hotkeys...",
+  "failed": "Your hotkeys could not be read. In a terminal, `keynudge doctor` tells more.",
+  "status.count": { "one": "%1 hotkey", "other": "%1 hotkeys" },
+  "status.change": "Changing keys is not available yet",
+  "status.cannotRun": "This one cannot be run from here. Press its keys instead",
+  "actions": "Actions",
+  "action.run": "Run now",
+  "action.background": "Background: %1",
+  "action.config": "Edit config file",
+  "background.follow": "like windows",
+  "background.opaque": "opaque",
+  "background.transparent": "transparent",
+  "background.glassy": "glassy"
+}

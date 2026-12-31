@@ -11,12 +11,12 @@ from keynudge.adapters.tmux import Tmux
 
 @pytest.fixture
 def run(make, capsys):
-    def go(*argv, adapters=None, layout="us"):
+    def go(*argv, adapters=None, layout="us", run=None):
         if adapters is None:
             adapters = [make(a) for a in COMMANDS]
         for adapter in adapters:
             adapter.detect = getattr(adapter, "fake_detect", lambda: True)
-        code = cli.main(list(argv), adapters=adapters, layout=layout)
+        code = cli.main(list(argv), adapters=adapters, layout=layout, run=run or FakeRun({}))
         printed = capsys.readouterr()
         return code, printed.out, printed.err
 
@@ -168,7 +168,16 @@ def test_doctor_json(run, make):
     assert data["apps"][0]["hotkeys"] == 24
 
 
-@pytest.mark.parametrize("argv", [[], ["nonsense"], ["find", "--app", "nope"], ["set"]])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["nonsense"],
+        ["background", "shiny"],
+        ["setup", "--json"],
+        ["find", "--app", "nope"],
+        ["set"],
+    ],
+)
 def test_wrong_use_exits_with_2(run, argv):
     with pytest.raises(SystemExit) as stopped:
         run(*argv)
@@ -210,3 +219,188 @@ def test_unknown_layout_is_never_silent(run):
 def test_unknown_layout_without_hyprland_is_left_to_doctor(run, make):
     _, _, err = run("find", adapters=[make(Ghostty)], layout=None)
     assert err == ""
+
+
+# --- the palette and what it calls
+
+
+class Recorder(FakeRun):
+    """Remembers the commands it was asked to run."""
+
+    def __init__(self, answers):
+        super().__init__(answers)
+        self.asked = []
+
+    def __call__(self, *command):
+        self.asked.append(command)
+        return super().__call__(*command)
+
+
+OPEN = ("omarchy-shell", "shell", "toggle", "keynudge.palette", "{}")
+RECORDS = ("omarchy-menu-keybindings", "--records")
+CLOSE = ("omarchy-menu-keybindings", "--dispatch", "lua", "hl.dsp.window.close()")
+SAMPLE = "SUPER + W → Close window\tlua\thl.dsp.window.close()\n"
+
+
+def test_no_command_opens_the_palette(run):
+    desktop = Recorder({OPEN: ""})
+    assert run(run=desktop) == (0, "", "")
+    assert desktop.asked == [OPEN]
+
+
+def test_opening_without_omarchy_says_what_to_do(run):
+    code, _, err = run()
+    assert code == 1
+    assert "keynudge setup" in err
+
+
+def test_palette_json(run, home):
+    (home / ".config/keynudge").mkdir(parents=True)
+    (home / ".config/keynudge/config.toml").write_text("[look]\ncorners = 4\nfont = 3\n")
+    blur = ("hyprctl", "getoption", "decoration:blur:enabled", "-j")
+    answers = {
+        RECORDS: SAMPLE,
+        blur: '{"bool": true}',
+        ("omarchy-hyprland-window-transparency",): "glassy\n",
+    }
+    code, out, _ = run("palette", "--json", run=FakeRun(answers))
+    data = json.loads(out)
+    assert code == 0
+    assert data["version"] == 1
+    assert data["look"] == {
+        "background": "glassy",
+        "choice": "follow",
+        "blur": True,
+        "corners": 4,
+        "font": "Inter",
+    }
+    assert any("font" in message for message in data["messages"])
+    assert str(home / ".config/keynudge/config.toml") in data["watch"]
+    assert [h["action"] for h in data["hotkeys"] if h["run"]] == ["Close window"]
+
+
+def test_palette_json_with_nothing_readable_still_has_a_look(run):
+    code, out, _ = run("palette", "--json", adapters=[broken()])
+    data = json.loads(out)
+    assert code == 0
+    assert data["look"]["background"] == "opaque" and data["look"]["blur"] is False
+    assert data["messages"]
+
+
+def test_run_an_action(run):
+    desktop = Recorder({RECORDS: SAMPLE, CLOSE: "ok"})
+    code, _, _ = run("run", "hyprland:close-window:super+w", run=desktop)
+    assert code == 0
+    assert desktop.asked[-1] == CLOSE
+
+
+@pytest.mark.parametrize("which", ["nope", "hyprland:switch-to-workspace-3:super+3"])
+def test_run_only_what_is_known(run, which):
+    desktop = Recorder({RECORDS: SAMPLE})
+    code, _, err = run("run", which, run=desktop)
+    assert code == 1 and err
+    assert not any("--dispatch" in command for command in desktop.asked)
+
+
+def test_ignored_apps_are_not_checked(run, home):
+    (home / ".config/keynudge").mkdir(parents=True)
+    (home / ".config/keynudge/config.toml").write_text('[apps]\nignore = ["hyprland"]\n')
+    _, out, _ = run("check", "--json")
+    apps = {h["app"] for o in json.loads(out)["overlaps"] for h in (*o["first"], *o["others"])}
+    assert apps == {"ghostty", "tmux"}
+
+
+def test_background_is_saved(run, home):
+    code, _, _ = run("background", "glassy")
+    assert code == 0
+    assert 'background = "glassy"' in (home / ".config/keynudge/config.toml").read_text()
+
+
+def test_config_makes_the_file_and_opens_it(run, home):
+    path = home / ".config/keynudge/config.toml"
+    desktop = Recorder({("omarchy-launch-editor", str(path)): ""})
+    code, out, _ = run("config", run=desktop)
+    assert code == 0
+    assert path.exists()
+    assert str(path) in out
+
+
+# --- setup and remove
+
+
+@pytest.fixture
+def omarchy(home):
+    (home / ".config/hypr").mkdir(parents=True)
+    (home / ".config/hypr/hyprland.lua").write_text('require("default.hypr.omarchy")\n')
+    (home / ".config/omarchy").mkdir()
+    (home / ".config/omarchy/shell.json").write_text('{"version": 1, "plugins": []}\n')
+    return home
+
+
+def snapshot(home):
+    return {p: p.read_bytes() for p in (home / ".config").rglob("*") if p.is_file()}
+
+
+def test_setup_shows_the_line_and_asks(run, omarchy, monkeypatch):
+    before = snapshot(omarchy)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    asked = []
+    monkeypatch.setattr("builtins.input", lambda text: asked.append(text) or "n")
+    code, out, _ = run("setup")
+    assert code == 1 and asked
+    assert "pcall(dofile" in out and "hyprland.lua" in out
+    assert "shell.json" in out and "keynudge remove" in out
+    assert snapshot(omarchy) == before
+
+
+def test_setup_without_a_terminal_changes_nothing(run, omarchy):
+    before = snapshot(omarchy)
+    code, _, err = run("setup")
+    assert code == 1 and "--yes" in err
+    assert snapshot(omarchy) == before
+
+
+def test_setup_dry_run(run, omarchy):
+    before = snapshot(omarchy)
+    code, out, _ = run("setup", "--dry-run", "--json")
+    data = json.loads(out)
+    assert code == 4, "Hyprland did not answer, so it cannot be right"
+    assert data["status"] == "rejected"
+    assert {f["change"] for f in data["files"]} == {"create", "edit"}
+    assert snapshot(omarchy) == before
+
+
+def test_setup_that_is_rejected_exits_with_4(run, omarchy):
+    before = snapshot(omarchy)
+    code, out, _ = run("setup", "--yes", "--json")
+    assert code == 4
+    assert json.loads(out)["status"] == "rejected"
+    assert snapshot(omarchy) == before
+
+
+def test_setup_elsewhere_is_an_error(run):
+    code, _, err = run("setup", "--yes")
+    assert code == 1
+    assert "hyprland.lua" in err
+
+
+def test_remove_when_there_is_nothing(run, omarchy):
+    code, out, _ = run("remove", "--yes")
+    assert code == 0
+    assert "not set up" in out
+
+
+def test_doctor_tells_when_the_module_failed(run, omarchy, monkeypatch):
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "abc")
+    _, out, _ = run("doctor")
+    assert "not set up" in out
+    from keynudge.setup import LINE
+
+    (omarchy / ".config/hypr/hyprland.lua").write_text(LINE + "\n")
+
+    class Broken(FakeRun):
+        def __call__(self, *command):
+            return "false cannot open file" if "repl" in command else super().__call__(*command)
+
+    _, out, _ = run("doctor", run=Broken({}))
+    assert "cannot open file" in out

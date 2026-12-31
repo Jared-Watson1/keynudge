@@ -10,6 +10,13 @@ from keynudge.core.keys import US, BadKeys, Keymap, parse
 from keynudge.core.model import Hotkey
 
 
+def words_of(hotkey: Hotkey) -> tuple[str, list[str]]:
+    """The text that is searched, and the exact names of the keys."""
+    parts = (hotkey.action, hotkey.app, hotkey.path[-1], hotkey.mode, hotkey.keys.pretty())
+    names = {part.lower() for step in hotkey.keys.steps for part in (step.key, *step.mods)}
+    return " ".join(parts).lower(), sorted(names)
+
+
 def search(hotkeys: Iterable[Hotkey], words: str, keymap: Keymap = US) -> list[Hotkey]:
     """Hotkeys that match every word, in the order given."""
     terms = [_Term(term, keymap) for term in re.sub(r"\s*\+\s*(?=\S)", "+", words).split()]
@@ -27,8 +34,7 @@ class _Term:
     def matches(self, hotkey: Hotkey) -> bool:
         if self.keys:
             return self.keys.steps[0] in hotkey.keys.steps
-        names = {part.lower() for step in hotkey.keys.steps for part in (step.key, *step.mods)}
-        text = f"{hotkey.action} {hotkey.app} {hotkey.mode} {hotkey.keys.pretty()}".lower()
+        text, names = words_of(hotkey)
         # One letter is in nearly every action, so it has to be a whole word.
         found = self.text in (text.split() if len(self.text) == 1 else text)
         return found or self.text in names

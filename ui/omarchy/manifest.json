@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "keynudge.palette",
+  "name": "Keynudge",
+  "version": "0.1.0",
+  "author": "Keynudge",
+  "description": "Find the hotkeys of the desktop, terminal and tmux",
+  "kinds": ["overlay"],
+  "keepLoaded": true,
+  "entryPoints": { "overlay": "Palette.qml" }
+}

@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 from collections.abc import Callable
+from pathlib import Path
 from typing import ClassVar
 
 from keynudge.core.keys import US, Keymap, Keys
@@ -17,9 +18,11 @@ Run = Callable[..., str]
 class ReadError(Exception):
     """An app's hotkeys could not be read at all."""
 
+    output = ""  # everything the command printed
+
 
 def run_command(*command: str) -> str:
-    """Run a command that only reads, and return what it printed."""
+    """Run a command and return what it printed."""
     try:
         done = subprocess.run(
             command, capture_output=True, stdin=subprocess.DEVNULL, timeout=5, check=False
@@ -31,7 +34,9 @@ def run_command(*command: str) -> str:
     output = done.stdout.decode(errors="replace")
     if done.returncode != 0:
         lines = (done.stderr.decode(errors="replace") or output).strip().splitlines()
-        raise ReadError(f"{command[0]} failed: {lines[0] if lines else 'no message'}")
+        error = ReadError(f"{command[0]} failed: {lines[0] if lines else 'no message'}")
+        error.output = output
+        raise error
     return output
 
 
@@ -42,6 +47,7 @@ class Adapter:
     label: ClassVar[str]
     path: ClassVar[tuple[str, ...]]
     program: ClassVar[str]
+    files: ClassVar[tuple[str, ...]] = ()  # its config, below the home folder
 
     def __init__(self, run: Run = run_command, keymap: Keymap = US) -> None:
         self.run = run
@@ -49,6 +55,9 @@ class Adapter:
 
     def detect(self) -> bool:
         return shutil.which(self.program) is not None
+
+    def has_config(self) -> bool:
+        return any((Path.home() / file).exists() for file in self.files)
 
     def read(self) -> Reading:
         """Every hotkey the app reports. Raises ReadError if the app does not answer."""

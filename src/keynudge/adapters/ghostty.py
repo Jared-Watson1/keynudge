@@ -36,11 +36,15 @@ class Ghostty(Adapter):
     label = "Ghostty"
     path = ("desktop", "terminal")
     program = "ghostty"
+    files = (".config/ghostty/config", ".config/ghostty/config.ghostty")
 
     def read(self) -> Reading:
         reading = Reading()
         seen = set()
-        for line in self.run("ghostty", "+list-keybinds", "--plain").splitlines():
+        command = ["ghostty", "+list-keybinds", "--plain"]
+        if not self.has_config():  # Ghostty would write one
+            command.append("--default")
+        for line in self.run(*command).splitlines():
             # A chain adds more actions to the hotkey above it.
             if not line.strip() or line.startswith("keybind = chain="):
                 continue

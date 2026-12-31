@@ -16,6 +16,7 @@ class Tmux(Adapter):
     label = "tmux"
     path = ("desktop", "terminal", "tmux")
     program = "tmux"
+    files = (".config/tmux/tmux.conf", ".tmux.conf")
 
     def read(self) -> Reading:
         reading = Reading()

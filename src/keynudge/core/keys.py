@@ -134,13 +134,17 @@ class Combo:
     def __str__(self) -> str:
         return "+".join([m for m in MODIFIERS if m in self.mods] + [self.key])
 
-    def pretty(self) -> str:
+    def caps(self) -> list[str]:
+        """What is printed on each key to press."""
         key = _PRETTY.get(self.key) or _pretty_mouse(self.key)
         if key is None:
             key = self.key.removeprefix("XF86")
             if len(key) > 1 and not re.fullmatch(r"F\d+", key):
                 key = key.replace("_", " ").capitalize()
-        return " + ".join([m.capitalize() for m in MODIFIERS if m in self.mods] + [key])
+        return [m.capitalize() for m in MODIFIERS if m in self.mods] + [key]
+
+    def pretty(self) -> str:
+        return " + ".join(self.caps())
 
 
 @dataclass(frozen=True)
@@ -255,6 +259,15 @@ def _combo(mods: set[str], raw: str, keymap: Keymap) -> Combo:
     if name in keymap.shifted:
         name, mods = keymap.shifted[name], mods | {"SHIFT"}
     return Combo(name, frozenset(mods))
+
+
+def spelling(keymap: Keymap) -> dict[str, dict[str, str]]:
+    """The other names of keys, for a screen that has to understand typed keys itself."""
+    return {
+        "modifiers": _MODIFIER_NAMES,
+        "keys": {**_ALIASES, **_SYMBOLS},
+        "shifted": keymap.shifted,
+    }
 
 
 def _split_modifiers(text: str) -> tuple[set[str], str]:

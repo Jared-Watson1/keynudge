@@ -242,6 +242,15 @@ class Writer:
         except Refused:
             return []
 
+    def known(self) -> list[Path]:
+        """The files of our own that Keynudge wrote and that are still there."""
+        paths = [Path(path) for path in self._load_written()]
+        return [p for p in paths if p not in self.users and self._allowed(p) and p.is_file()]
+
+    def created(self, path: Path) -> bool:
+        """Whether there was no such file before the last change to it."""
+        return self._load_written().get(str(path), ["?"])[0] == ""
+
     # --- the steps
 
     @contextlib.contextmanager
@@ -452,8 +461,7 @@ class Writer:
         # Both versions, as this is written before it is known which one stays.
         written = self._load_written()
         for file in files:
-            if file.path not in self.users:
-                written[str(file.path)] = [file.old, file.new]
+            written[str(file.path)] = [file.old, file.new]
         _replace(self._written, json.dumps(written, indent=2).encode())
 
     def _drop_old_snapshots(self) -> None:
