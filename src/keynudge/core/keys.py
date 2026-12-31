@@ -93,6 +93,28 @@ _PRETTY = {
 }  # fmt: skip
 
 
+_TMUX_MOUSE = re.compile(
+    r"(MOUSEDOWN|MOUSEUP|MOUSEDRAGEND|MOUSEDRAG|SECONDCLICK|DOUBLECLICK|TRIPLECLICK|WHEELUP|WHEELDOWN)"
+    r"(\d*)([A-Z]\w*)"
+)
+_TMUX_ACTIONS = {
+    "MOUSEDOWN": "click", "MOUSEUP": "release", "MOUSEDRAG": "drag", "MOUSEDRAGEND": "drag end",
+    "SECONDCLICK": "second click", "DOUBLECLICK": "double click", "TRIPLECLICK": "triple click",
+    "WHEELUP": "Wheel up", "WHEELDOWN": "Wheel down",
+}  # fmt: skip
+
+
+def _pretty_mouse(key: str) -> str | None:
+    """`MOUSEDOWN1PANE` in words. tmux adds the place that was clicked."""
+    match = _TMUX_MOUSE.fullmatch(key)
+    if not match:
+        return None
+    button = {"": "", "1": "Left ", "2": "Middle ", "3": "Right "}.get(
+        match[2], f"Button {match[2]} "
+    )
+    return f"{button}{_TMUX_ACTIONS[match[1]]} ({match[3].lower()})"
+
+
 class BadKeys(ValueError):
     """The text does not name a hotkey."""
 
@@ -108,7 +130,7 @@ class Combo:
         return "+".join([m for m in MODIFIERS if m in self.mods] + [self.key])
 
     def pretty(self) -> str:
-        key = _PRETTY.get(self.key)
+        key = _PRETTY.get(self.key) or _pretty_mouse(self.key)
         if key is None:
             key = self.key.removeprefix("XF86")
             if len(key) > 1 and not re.fullmatch(r"F\d+", key):

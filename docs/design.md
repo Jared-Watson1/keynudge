@@ -1,6 +1,6 @@
 # Keynudge design
 
-Status: design accepted, nothing built yet. The three riskiest parts were tested first, see [Phase 0 results](#phase-0-results).
+Status: the look-up commands (`find`, `check`, `doctor`) work for Hyprland, Ghostty and tmux. The rest is not built yet. The three riskiest parts were tested first, see [Phase 0 results](#phase-0-results).
 
 ## Why
 
@@ -107,7 +107,8 @@ A key press travels one path, and the first match takes it: **desktop, then term
 - Keys pressed after the tmux prefix are a separate set and clash only with each other. The same applies to modes (tmux copy mode, Neovim normal mode).
 - All spellings are compared in one form: `M-Enter`, `ALT + RETURN` and `alt+enter` are equal. Key codes are resolved with the active keyboard layout.
 - Common shell keys (Alt + B, Alt + F, Ctrl + R and so on) ship as a reference list and count as used.
-- Existing overlaps are listed, never blocked. Typical examples: Ghostty and tmux on Ctrl + Alt + arrows and on Alt + number, the desktop and Ghostty on Super + Ctrl + Shift + arrows.
+- Some hotkeys pass the keys on: Hyprland can run an action without taking the keys, and Ghostty can send the same keys to the program inside. They hide nothing, but still count as used.
+- Existing overlaps are listed, never blocked. One app running two actions on the same keys is listed too. Typical examples: Ghostty and tmux on Ctrl + Alt + arrows and on Alt + number, the desktop and Ghostty on Super + Ctrl + Shift + arrows.
 
 ## Which apps
 
@@ -194,7 +195,7 @@ class Adapter:
     name = "tmux"
     path = ("desktop", "terminal", "tmux")   # where its keys sit
     def detect(self) -> Found | None: ...    # installed? which files?
-    def read(self) -> list[Hotkey]: ...
+    def read(self) -> Reading: ...           # hotkeys, and lines not understood
     # editable apps only
     def render(self, changes) -> dict[Path, str]: ...   # new text for owned files
     def test(self, folder) -> Result: ...               # dry run on a copy
@@ -202,7 +203,7 @@ class Adapter:
     def confirm(self, changes) -> Confirmed: ...        # live, tested only, or failed
 ```
 
-A `Hotkey` has an `id`, `action`, `app`, `keys`, `mode`, `source` (file and line when known) and `editable`. The id comes from the app, the action name and the original keys, so it stays the same after a change.
+A `Hotkey` has an `id`, `action`, `app`, `keys`, `mode`, `source` (file and line when known), `on_release`, `passes_on` and `editable`. The id comes from the app, the action name and the original keys, so it stays the same after a change.
 
 **How each app is changed**
 

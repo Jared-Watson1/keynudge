@@ -55,7 +55,14 @@ class Adapter:
         raise NotImplementedError
 
     def add(
-        self, reading: Reading, keys: Keys, action: str, mode: str = "", on_release: bool = False
+        self,
+        reading: Reading,
+        keys: Keys,
+        action: str,
+        mode: str = "",
+        *,
+        on_release: bool = False,
+        passes_on: bool = False,
     ) -> None:
         slug = re.sub(r"[^a-z0-9]+", "-", action.lower()).strip("-") or "unnamed"
         parts = [self.name, mode.lower(), slug, str(keys).lower().replace(" ", ",")]
@@ -66,5 +73,5 @@ class Adapter:
             count += 1
             unique = f"{base}#{count}"
         reading.hotkeys.append(
-            Hotkey(unique, action, self.name, keys, self.path, mode, on_release)
+            Hotkey(unique, action, self.name, keys, self.path, mode, on_release, passes_on)
         )

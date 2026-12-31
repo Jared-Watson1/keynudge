@@ -22,6 +22,7 @@ class Hotkey:
     path: tuple[str, ...]  # who sees the key press, first to last, ending with this app
     mode: str = ""  # keys in a mode or after a prefix are a separate set
     on_release: bool = False
+    passes_on: bool = False  # the apps behind it still get the keys
     source: Source | None = None
     editable: bool = False
 

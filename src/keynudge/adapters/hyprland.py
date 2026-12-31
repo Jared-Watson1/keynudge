@@ -49,10 +49,11 @@ class Hyprland(Adapter):
                 keys = self._keys(bind)
                 action = bind["description"] or self._unnamed(bind["dispatcher"])
                 mode, release = bind["submap"], bind["release"]
+                passes_on = bind["non_consuming"]
             except (KeyError, TypeError, AttributeError, BadKeys):
                 reading.problems.append(f"hotkey not understood: {json.dumps(bind)[:120]}")
                 continue
-            self.add(reading, keys, action, mode, release)
+            self.add(reading, keys, action, mode, on_release=release, passes_on=passes_on)
         return reading
 
     def _keys(self, bind: dict) -> Keys:

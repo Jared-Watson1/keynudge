@@ -1,3 +1,5 @@
+import json
+
 from conftest import FakeRun, sample
 
 from keynudge.adapters.ghostty import Ghostty
@@ -39,7 +41,7 @@ def test_hyprland_without_description_says_so(make):
 
 
 def test_layout_comes_from_the_main_keyboard():
-    xkb = 'xkb_keycodes { <AE01> = 10; };\nxkb_symbols { key <AE01> { [ ampersand, 1 ] }; };'
+    xkb = "xkb_keycodes { <AE01> = 10; };\nxkb_symbols { key <AE01> { [ ampersand, 1 ] }; };"
     run = FakeRun(
         {
             ("hyprctl", "devices", "-j"): sample("hyprland/devices.json"),
@@ -113,3 +115,23 @@ def test_ghostty_flags_sequences_and_tables(make):
 
 def test_ghostty_same_action_under_two_names_is_one_hotkey(make):
     assert len(by_keys(make(Ghostty).read(), "ALT+1")) == 1
+
+
+def test_ghostty_sending_the_same_keys_passes_them_on(make):
+    lines = [
+        "keybind = alt+shift+enter=csi:13;4u",  # Alt + Shift + Enter itself
+        "keybind = ctrl+shift+a=csi:97;6u",
+        "keybind = alt+enter=csi:13;5u",  # turns Alt into Ctrl
+        "keybind = ctrl+shift+f=start_search",
+    ]
+    output = {("ghostty", "+list-keybinds", "--plain"): "\n".join(lines)}
+    hotkeys = make(Ghostty, output).read().hotkeys
+    assert [h.passes_on for h in hotkeys] == [True, True, False, False]
+    assert hotkeys[0].action == "Send csi:13;4u"
+
+
+def test_hyprland_hotkey_that_does_not_take_the_keys(make):
+    binds = json.loads(sample("hyprland/binds.json"))[:2]
+    binds[0]["non_consuming"] = True
+    reading = make(Hyprland, {("hyprctl", "binds", "-j"): json.dumps(binds)}).read()
+    assert [h.passes_on for h in reading.hotkeys] == [True, False]

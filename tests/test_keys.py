@@ -163,3 +163,18 @@ def test_canonical_text_reads_back():
 def test_keys_are_hashable():
     assert len({parse("alt+a"), parse("ALT + A")}) == 1
     assert isinstance(parse("a"), Keys)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("MouseDown1Pane", "Left click (pane)"),
+        ("M-MouseDown3StatusLeft", "Alt + Right click (statusleft)"),
+        ("WheelUpStatus", "Wheel up (status)"),
+        ("MouseDrag1Border", "Left drag (border)"),
+        ("DoubleClick1Pane", "Left double click (pane)"),
+        ("MouseDragEnd1Pane", "Left drag end (pane)"),
+    ],
+)
+def test_pretty_tmux_mouse(text, expected):
+    assert parse_tmux(text).pretty() == expected
