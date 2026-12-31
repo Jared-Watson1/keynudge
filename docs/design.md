@@ -1,6 +1,6 @@
 # Keynudge design
 
-Status: the look-up commands (`find`, `check`, `doctor`) work for Hyprland, Ghostty and tmux. The rest is not built yet. The three riskiest parts were tested first, see [Phase 0 results](#phase-0-results).
+Status: looking up works for Hyprland, Ghostty and tmux, in the terminal and in a palette on Omarchy. Changing keys and nudges are not built yet. See [Phase 0 results](#phase-0-results) for the riskiest parts, and [Phase 2 results](#phase-2-results) for the palette.
 
 ## Why
 
@@ -38,7 +38,7 @@ It nags, it records typing, it breaks a config, or it grows into a launcher.
 | type | searches action, keys and app |
 | Tab | filters by app, or shows overlaps |
 | Enter | changes the keys |
-| Ctrl + Enter | runs the action, where the app allows it |
+| Ctrl + Enter | runs the action, for desktop hotkeys that Omarchy's own list can run |
 | Ctrl + K | opens Actions: change, run, stop hints, reset to default (only once changed), background, edit config |
 | Ctrl + Z | undoes the last change |
 | Esc | goes back one step, then closes |
@@ -77,7 +77,7 @@ No software can promise that nothing will ever go wrong. The design goal is that
 
 ### Making a change
 
-5. **Own files only.** Changes go to files Keynudge owns. The user's config gets one marked line that loads them, added during `keynudge setup` after showing the exact line and asking. If the config is read only or managed by another tool, Keynudge prints the line for the user to add.
+5. **Own files only.** Changes go to files Keynudge owns. The user's config gets one marked line that loads them, added during `keynudge setup` after showing the exact line and asking. On Omarchy, `shell.json` also gets one entry, because Omarchy loads no plugin without it. If the config is read only or managed by another tool, Keynudge prints the line for the user to add.
 6. **Missing files are harmless.** The load line is optional by design: if Keynudge is deleted, the app starts normally with its original hotkeys.
 7. **Only the core writes.** Adapters return the new text, and the core checks that the path is one it owns, takes a snapshot and replaces the file in one step. One writer runs at a time.
 8. **Hand edits are respected.** If an owned file changed since Keynudge last wrote it, single changes stop and say so. A full reset still works, after keeping a copy of the edited file.
@@ -311,3 +311,40 @@ The recorder window switches on an empty Hyprland mode when it opens. Hyprland e
 ### Fallbacks
 
 None of the three planned fallbacks is needed. Three narrower ones apply: no nudge when the source is unclear, original keys when a swap fails, and look-up only for the hotkey types not tested yet.
+
+## Phase 2 results
+
+The palette (look-up only), the safe writer, `config.toml`, `setup` and `remove`. Tested on 2026-12-30 in the same nested session as phase 0, with virtual keys.
+
+**How it gets into Omarchy.** Setup changes two of the user's files:
+
+| File | Change |
+|---|---|
+| `~/.config/hypr/hyprland.lua` | one marked line, before Omarchy's defaults |
+| `~/.config/omarchy/shell.json` | one entry, `{"id": "keynudge.palette"}`, in `plugins`. Omarchy loads no plugin without it, and JSON has no comments to mark it with |
+
+Everything else is in two folders of its own, `~/.config/keynudge/` and `~/.config/omarchy/plugins/keynudge.palette/`.
+
+| Question | Result |
+|---|---|
+| Taking over Super + K | The module catches the one hotkey "Keybindings" as it is registered and changes only its action. All 253 hotkeys are the same before and after, apart from that action, and Omarchy's own list prints the same |
+| Time to open | On screen 90 ms after the key press (median of 25 tries, slowest 93). Measured by capturing the screen until the panel is in it, so this includes about 15 ms for the capture. The window itself is there after 26 ms |
+| `setup`, use, `remove` | Every config file byte for byte as it was |
+| `setup` killed halfway, then a new session | Hotkeys stay Omarchy's, and Keynudge puts the files back when its screen loads |
+| `remove` without a desktop | Works, files byte for byte as they were |
+| Terminal closed during `setup` | Files put back at once |
+| Super + K has another action in the user's config | Left alone, and `setup` and `doctor` say so |
+| Keynudge deleted without `remove` | Super + K opens Omarchy's own list after one second, from the next login |
+| Error in the module | Setup refuses, and nothing is changed |
+| Screen broken | Super + K opens Omarchy's own list after one second |
+
+What was learned:
+
+- A Lua function that calls `hl.dsp.global` is called a second time when the key is let go. The module sends an event with `hl.dsp.event` instead.
+- Hyprland drops a listener made with `hl.on` if its return value is not kept.
+- Putting `shell.json` back makes Omarchy unload the palette and stop everything it started. So the repair at login runs in a process of its own (`keynudge repair`).
+- The state folder is always `~/.local/state/keynudge/`. A text console can lack the variables that move it, and would then not find what the desktop noted.
+- Ghostty writes a config file when it is asked for its hotkeys and has none. Keynudge then asks for the defaults only.
+- Omarchy's list knows what a desktop hotkey runs. Ctrl + Enter uses that, matched by keys and description, and only when exactly one hotkey has those keys. Elsewhere it is hidden. In the tested config this covers about nine in ten desktop hotkeys, and none in Ghostty or tmux.
+
+Limits: over a white wallpaper, the grey text on a glassy background is faint. In other languages than English, Omarchy translates its list and Ctrl + Enter is not offered. A hand edit saved in the same instant as a file is replaced would be lost, though the version before it is in the snapshots. Several monitors, a real keyboard and right-to-left languages were not tested.

@@ -11,8 +11,7 @@ local M = { taken = false, unfinished = false }
 -- has undone it, everything stays with Omarchy's own hotkeys. A note from this session
 -- belongs to a change that is running right now.
 local function unfinished_change()
-  local state = os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")
-  local file = io.open(state .. "/keynudge/pending.json", "r")
+  local file = io.open(os.getenv("HOME") .. "/.local/state/keynudge/pending.json", "r")
   if not file then
     return false
   end
@@ -64,22 +63,34 @@ local function opener(original)
   end
 end
 
-local bind = hl.bind
+local function is_super_k(keys)
+  return type(keys) == "string" and keys:upper():gsub("%s", "") == "SUPER+K"
+end
+
+local done = false
+local bind, unbind = hl.bind, hl.unbind
+
 hl.bind = function(keys, action, options, ...)
-  local wanted = not M.taken
-    and type(keys) == "string"
-    and keys:upper():gsub("%s", "") == "SUPER+K"
-    and type(options) == "table"
-    and options.description == "Keybindings"
-  if wanted then
-    M.taken = true
-    action = opener(action)
-    -- Omarchy's own list of hotkeys looks up here what a function does.
-    if type(o) == "table" and type(o.bind_expressions) == "table" then
-      o.bind_expressions[action] = 'hl.dsp.global("keynudge:palette")'
+  if is_super_k(keys) then
+    local wanted = type(options) == "table" and options.description == "Keybindings"
+    M.taken = wanted and not done
+    if M.taken then
+      done = true
+      action = opener(action)
+      -- Omarchy's own list of hotkeys looks up here what a function does.
+      if type(o) == "table" and type(o.bind_expressions) == "table" then
+        o.bind_expressions[action] = 'hl.dsp.global("keynudge:palette")'
+      end
     end
   end
   return bind(keys, action, options, ...)
+end
+
+hl.unbind = function(keys, ...)
+  if is_super_k(keys) then
+    M.taken = false
+  end
+  return unbind(keys, ...)
 end
 
 hl.layer_rule({ match = { namespace = "^keynudge$" }, no_anim = true })

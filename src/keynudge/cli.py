@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import sys
 from collections.abc import Sequence
 from contextlib import suppress
@@ -14,13 +15,13 @@ from pathlib import Path
 
 from keynudge import palette
 from keynudge.adapters import ALL
-from keynudge.adapters.base import Adapter, ReadError, Run, run_command
+from keynudge.adapters.base import Adapter, ReadError, Run, run_command, start_command
 from keynudge.adapters.hyprland import active_keymap
 from keynudge.core import config
 from keynudge.core.clash import Overlap, overlaps
 from keynudge.core.model import Hotkey, Reading
 from keynudge.core.search import search
-from keynudge.core.writer import Answer, Edit, Refused
+from keynudge.core.writer import Answer, Edit, Refused, Unfinished
 from keynudge.setup import ENTRY, LINE, PLUGIN, Setup
 
 JSON_VERSION = 1
@@ -86,11 +87,16 @@ def main(
     except BrokenPipeError:  # the reader, such as `head`, has seen enough
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return OK
-    except Refused as refused:
-        if getattr(arguments, "json", False):
-            _print_json({"status": "refused", "message": str(refused)})
+    except (Refused, Unfinished) as error:
+        status = "refused" if isinstance(error, Refused) else "unfinished"
+        if arguments.json:
+            _print_json({"status": status, "message": str(error)})
         else:
-            print(f"Nothing was changed. {refused}", file=sys.stderr)
+            start = "Nothing was changed. " if status == "refused" else ""
+            print(f"{start}{error}", file=sys.stderr)
+        return ERROR
+    except KeyboardInterrupt:
+        print("Stopped. A change that was running has been undone.", file=sys.stderr)
         return ERROR
     return code
 
@@ -125,6 +131,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("id", help="as shown by `keynudge find --json`")
     background = command("background", _background, "Choose the background of the palette.")
     background.add_argument("name", choices=config.BACKGROUNDS)
+    background.add_argument("--dry-run", action="store_true", help="change nothing")
     command("config", _config, "Open the settings file.")
     for name, action, text in (
         ("setup", _setup, "Put the palette on Super + K."),
@@ -134,6 +141,7 @@ def _parser() -> argparse.ArgumentParser:
         how = sub.add_mutually_exclusive_group()
         how.add_argument("--dry-run", action="store_true", help="only show what would change")
         how.add_argument("--yes", action="store_true", help="do not ask")
+    command("repair", _repair, "Undo a change that was cut off. The palette does this by itself.")
     command("palette", _palette, "Everything the palette shows, as JSON.", reads=True)
     return parser
 
@@ -225,7 +233,12 @@ def _records(arguments: argparse.Namespace) -> str:
 
 
 def _palette(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
-    messages = arguments.setup.repair()
+    messages = []
+    if arguments.setup.writer().is_unfinished():
+        # On its own, as putting shell.json back makes Omarchy stop the screen and this too.
+        with suppress(ReadError):
+            start_command(*_own_command(), "repair")
+        messages.append("A change that was cut off is being undone.")
     settings, problems = _settings(arguments)
     keymap = reports[0].adapter.keymap
     data = palette.build(reports, keymap, config=settings, records=_records(arguments))
@@ -237,10 +250,15 @@ def _palette(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
         "corners": settings.corners,
         "font": settings.font,
     }
-    files = [Path.home() / file for report in reports for file in report.adapter.files]
+    files = [path for report in reports for path in report.adapter.config_files()]
     data["watch"] = [str(path) for path in (arguments.setup.settings, *files)]
     _print_json(data)
     return OK
+
+
+def _repair(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
+    messages = arguments.setup.repair() or ["Nothing to repair."]
+    return _report(arguments, Answer("possible", "\n".join(messages)))
 
 
 def _run(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
@@ -258,6 +276,9 @@ def _run(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
 
 
 def _background(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
+    if arguments.dry_run:
+        shown = f"The background would be {arguments.name}. Nothing was changed."
+        return _report(arguments, Answer("possible", shown))
     return _report(arguments, arguments.setup.set_background(arguments.name))
 
 
@@ -267,11 +288,12 @@ def _config(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
         arguments.setup.set_config(config.TEMPLATE)
     print(path)
     with suppress(ReadError):  # the path is printed, which is enough to go on
-        arguments.ask("omarchy-launch-editor", str(path))
+        start_command("omarchy-launch-editor", str(path))
     return OK
 
 
 def _setup(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
+    arguments.setup.repair()
     edits = arguments.setup.installation()
     if not edits:
         return _report(arguments, Answer("live", "Keynudge is already set up."))
@@ -294,6 +316,7 @@ in a text console (Ctrl + Alt + F3), should the desktop not start.
 
 
 def _remove(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
+    arguments.setup.repair()
     edits = arguments.setup.removal()
     if not edits:
         return _report(arguments, Answer("live", "Keynudge is not set up, so nothing to remove."))
@@ -305,8 +328,15 @@ def _remove(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
     return code
 
 
+def _stop(*_) -> None:
+    raise KeyboardInterrupt
+
+
 def _change(arguments, edits: list[Edit], shown: str, test, apply) -> int:
     """Show, ask unless told not to, and do it."""
+    # Closing the terminal halfway puts the files back, as Ctrl + C does.
+    for name in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(name, _stop)
     if not arguments.json:
         print(shown)
     if arguments.dry_run:

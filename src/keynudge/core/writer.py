@@ -37,6 +37,10 @@ class Refused(Exception):
     """The change was not made. The files are as they were."""
 
 
+class Unfinished(Exception):
+    """The change failed, and the old files could not all be put back yet."""
+
+
 @dataclass(frozen=True)
 class Answer:
     """Result of a change: live, tested (saved, but not confirmed), failed or rejected."""
@@ -131,7 +135,8 @@ def _sync_folder(folder: Path) -> None:
 
 def _write(path: Path, content: bytes, mode: int | None = None) -> None:
     path.unlink(missing_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    first = 0o666 if mode is None else 0o600  # never more open than it will be
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, first)
     try:
         left = memoryview(content)
         while left:
@@ -214,8 +219,14 @@ class Writer:
         restored: Callable[[], object] | None = None,
         prune: Iterable[Path] = (),
         reset: bool = False,
+        keep: bool = False,
     ) -> Answer:
-        """Make all edits or none. `prune` are folders to remove if they end up empty."""
+        """Make all edits or none.
+
+        `prune` are folders to remove if they end up empty. `reset` also changes files that
+        were edited by hand, after keeping a copy. `keep` is for a change that takes
+        Keynudge away: it stays, whatever the app says about it.
+        """
         try:
             with self._lock():
                 self._repair()
@@ -228,19 +239,24 @@ class Writer:
                     if answer.status == "failed":
                         return Answer("rejected", answer.message)
                     self._check(edits, reset)
-                return self._change(edits, confirm, restored, [Path(p) for p in prune])
+                return self._change(edits, confirm, restored, [Path(p) for p in prune], keep)
         except OSError as error:
             raise Refused(f"could not write: {error}") from error
 
+    def is_unfinished(self) -> bool:
+        return self._pending.exists() or self._done.exists()
+
     def recover(self) -> list[str]:
         """Undo a change that was cut off. Leaves a change that is still running alone."""
-        if not self._pending.exists() and not self._done.exists():
+        if not self.is_unfinished():
             return []
         try:
             with self._lock():
                 return self._repair()
         except Refused:
             return []
+        except OSError as error:
+            return [f"A change that was cut off could not be undone yet: {error}"]
 
     def known(self) -> list[Path]:
         """The files of our own that Keynudge wrote and that are still there."""
@@ -250,6 +266,11 @@ class Writer:
     def created(self, path: Path) -> bool:
         """Whether there was no such file before the last change to it."""
         return self._load_written().get(str(path), ["?"])[0] == ""
+
+    def _remembered(self, file: _File, known: list[str]) -> list[str]:
+        # That there was no file at first still counts after a failed try to remove it.
+        first = [""] if known[:1] == [""] and file.old in known else []
+        return first + [file.old, file.new]
 
     # --- the steps
 
@@ -306,6 +327,7 @@ class Writer:
         confirm: Callable[[], Answer],
         restored: Callable[[], object] | None,
         prune: list[Path],
+        keep: bool,
     ) -> Answer:
         files = []
         for edit in edits:
@@ -335,16 +357,16 @@ class Writer:
                 _sync_folder(file.target.parent)
                 self.on_step(f"replaced {file.path.name}")
             answer = _ask(confirm, self.patience)
+            if keep and answer.status not in ("live", "tested"):
+                answer = Answer("tested", answer.message)
             self.on_step("answered")
             if answer.status in ("live", "tested"):
                 self._pending.rename(self._done)
         except BaseException:
-            self._restore(note)
+            self._go_back(note, restored)
             raise
         if answer.status not in ("live", "tested"):
-            left = self._restore(note)
-            if restored:
-                _ask(lambda: restored() or Answer("live"), self.patience)
+            left = self._go_back(note, restored)
             return Answer("failed", "\n".join([answer.message, *left]))
         # The change is final now, so nothing below may report it as failed.
         with contextlib.suppress(OSError):
@@ -393,6 +415,19 @@ class Writer:
                 _write(file.fresh, edit.new, mode)
             _sync_folder(file.target.parent)
 
+    def _go_back(self, note: _Note, restored: Callable[[], object] | None) -> list[str]:
+        """Put the old files back and let the app read them."""
+        try:
+            left = self._restore(note)
+        except OSError as error:
+            raise Unfinished(
+                f"The change failed, and the old files could not all be put back: {error}\n"
+                f"Keynudge tries again the next time it starts. Copies are in {note.snapshot}"
+            ) from error
+        if restored:
+            _ask(lambda: restored() or Answer("live"), self.patience)
+        return left
+
     def _restore(self, note: _Note) -> list[str]:
         """Put the old files back. Returns what had to be left alone."""
         left = []
@@ -405,6 +440,10 @@ class Writer:
             elif not file.old:
                 file.target.unlink()
             else:
+                if _digest(_read(file.copy)) != file.old:  # somebody cleaned up
+                    kept = note.snapshot / str(note.files.index(file))
+                    mode = stat.S_IMODE(file.target.stat().st_mode) if file.new else None
+                    _write(file.copy, kept.read_bytes(), mode)
                 file.copy.rename(file.target)
             if file.target.parent.exists():
                 _sync_folder(file.target.parent)
@@ -461,10 +500,12 @@ class Writer:
         # Both versions, as this is written before it is known which one stays.
         written = self._load_written()
         for file in files:
-            written[str(file.path)] = [file.old, file.new]
+            known = written.get(str(file.path), [])
+            written[str(file.path)] = self._remembered(file, known)
         _replace(self._written, json.dumps(written, indent=2).encode())
 
     def _drop_old_snapshots(self) -> None:
-        kept = sorted((self.state / "snapshots").iterdir(), key=lambda p: int(p.name))
+        found = [p for p in (self.state / "snapshots").iterdir() if p.name.isdecimal()]
+        kept = sorted(found, key=lambda p: int(p.name))
         for old in kept[:-SNAPSHOTS]:
             shutil.rmtree(old, ignore_errors=True)

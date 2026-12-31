@@ -91,7 +91,9 @@ def _line_by_line(text: str, messages: list[str]) -> dict:
             continue
         if line.lstrip().startswith("["):
             [section] = found
-            data.setdefault(section, {})
+            if not isinstance(data.setdefault(section, {}), dict):
+                messages.append(f"config.toml, line {number}: {section} is there twice")
+                data[section] = {}
             continue
         settings = data if section is None else data[section]
         for name in found.keys() & settings.keys():
@@ -107,22 +109,44 @@ def _place(text: str, name: str) -> str:
     return "config.toml"
 
 
-def with_background(text: str, background: str) -> str:
-    """The same file with another background. Everything else stays."""
-    setting = f'background = "{background}"'
+def with_background(text: str, background: str) -> str | None:
+    """The same file with another background, or None if that cannot be done safely."""
+    changed = _set_background(text, f'background = "{background}"')
+    try:
+        wanted, found = tomllib.loads(text), tomllib.loads(changed)
+    except tomllib.TOMLDecodeError:
+        if _is_valid(text):
+            return None
+        wanted, found = _line_by_line(text, []), _line_by_line(changed, [])
+    if not isinstance(wanted.setdefault("look", {}), dict):
+        return None
+    wanted["look"]["background"] = background
+    return changed if found == wanted else None
+
+
+def _is_valid(text: str) -> bool:
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return False
+    return True
+
+
+def _set_background(text: str, setting: str) -> str:
+    ending = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines(keepends=True)
-    header = next((i for i, line in enumerate(lines) if re.match(r"\s*\[look\]", line)), None)
+    header = next((i for i, line in enumerate(lines) if re.match(r"\s*\[\s*look\s*\]", line)), None)
     if header is None:
-        gap = "" if not text else "\n" if text.endswith("\n") else "\n\n"
-        return f"{text}{gap}[look]\n{setting}\n"
+        gap = "" if not text else ending if text.endswith("\n") else ending * 2
+        return f"{text}{gap}[look]{ending}{setting}{ending}"
     for index in range(header + 1, len(lines)):
         if re.match(r"\s*\[", lines[index]):
             break
         if re.match(r"\s*background\s*=", lines[index]):
-            comment = re.search(r"\s*#[^\"']*$", lines[index])
-            lines[index] = setting + (comment[0].rstrip("\n") if comment else "") + "\n"
+            value = r"\s*background\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^#\s]*)"
+            lines[index] = re.sub(value, setting, lines[index], count=1)
             return "".join(lines)
     if not lines[header].endswith("\n"):
-        lines[header] += "\n"
-    lines.insert(header + 1, setting + "\n")
+        lines[header] += ending
+    lines.insert(header + 1, setting + ending)
     return "".join(lines)

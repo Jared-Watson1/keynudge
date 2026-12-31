@@ -66,6 +66,8 @@ Item {
 
   function toggleOpen() {
     if (opened) dismiss()
+    // With nothing to show, stay away. Omarchy's own list then opens, see hyprland.lua.
+    else if (failed) refresh()
     else open("{}")
   }
 
@@ -108,8 +110,9 @@ Item {
     stdout: StdioCollector { id: output }
     onExited: function(code) {
       if (code === 0) root.show(output.text)
-      else root.failed = !root.loaded
     }
+    // Also when the command could not be started at all.
+    onRunningChanged: if (!running) Qt.callLater(function() { root.failed = !root.loaded })
   }
 
   Timer {

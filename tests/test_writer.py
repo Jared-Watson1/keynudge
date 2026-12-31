@@ -517,3 +517,98 @@ def test_missing_edit_target_folder_is_removed_again(home):
     before = tree(home / "config")
     make(home).apply(edits(home), confirm=lambda: Answer("failed"))
     assert tree(home / "config") == before
+
+
+# --- found in review
+
+
+def unfinished(home):
+    """A change that was killed after the first files were replaced."""
+    (home / "config/gone.conf").write_bytes(b"gone\n")
+    for step in range(1, 50):
+        interrupted(home, step)
+        if (home / "config/app.conf").read_bytes() == NEW:
+            return
+        make(home).recover()
+
+
+def test_a_lost_copy_is_taken_from_the_snapshot(home):
+    unfinished(home)
+    (home / "config/.app.conf.keynudge-old").unlink()
+    assert make(home).recover()
+    assert (home / "config/app.conf").read_bytes() == OLD
+    assert not (home / "state/pending.json").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write everything")
+def test_recover_that_cannot_write_says_so(home):
+    unfinished(home)
+    (home / "config").chmod(0o555)
+    try:
+        assert "could not" in make(home).recover()[0]
+    finally:
+        (home / "config").chmod(0o755)
+    make(home).recover()
+    assert (home / "config/app.conf").read_bytes() == OLD
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write everything")
+def test_a_failed_restore_is_not_called_unchanged(home):
+    def confirm():
+        (home / "config").chmod(0o555)
+        return Answer("failed", "no")
+
+    try:
+        with pytest.raises(writer_module.Unfinished, match="snapshots"):
+            make(home).apply([Edit(home / "config/app.conf", OLD, NEW)], confirm=confirm)
+    finally:
+        (home / "config").chmod(0o755)
+    make(home).recover()
+    assert (home / "config/app.conf").read_bytes() == OLD
+
+
+@pytest.mark.parametrize("confirm", [lambda: Answer("failed", "why"), lambda: time.sleep(30)])
+def test_a_change_that_must_stay_is_kept_without_confirmation(home, confirm):
+    answer = make(home, patience=0.2).apply(edits(home), confirm=confirm, keep=True)
+    assert answer.status == "tested" and answer.message
+    assert (home / "config/app.conf").read_bytes() == NEW
+
+
+def test_private_files_stay_private_while_they_are_written(home, monkeypatch):
+    (home / "config/app.conf").chmod(0o600)
+    real, modes = os.write, []
+
+    def write(fd, data):
+        modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return real(fd, data)
+
+    monkeypatch.setattr(writer_module.os, "write", write)
+    make(home).apply([Edit(home / "config/app.conf", OLD, NEW)], confirm=live)
+    assert set(modes) == {0o600}
+
+
+def test_strange_names_between_the_snapshots(home):
+    (home / "state/snapshots/notes").mkdir(parents=True)
+    assert make(home).apply(edits(home), confirm=live).status == "live"
+    assert (home / "state/snapshots/notes").exists()
+
+
+def test_ctrl_c_also_reloads_the_app(home):
+    seen = []
+
+    def interrupt(step):
+        if step == "answered":
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        make(home, on_step=interrupt).apply(
+            edits(home), confirm=live, restored=lambda: seen.append(1)
+        )
+    assert seen
+
+
+def test_a_created_file_is_remembered_after_a_failed_removal(home):
+    path = home / "config/fresh.conf"
+    make(home).apply([Edit(path, None, NEW)], confirm=live)
+    make(home).apply([Edit(path, NEW, None)], confirm=lambda: Answer("failed"))
+    assert make(home).created(path)

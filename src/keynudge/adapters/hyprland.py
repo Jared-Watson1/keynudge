@@ -9,6 +9,7 @@ from keynudge.adapters.base import Adapter, ReadError, Run
 from keynudge.core.keys import US, BadKeys, Combo, Keymap, Keys, parse
 from keynudge.core.model import Reading
 
+NO_DESCRIPTION = "No description"
 _MODIFIER_BITS = {64: "SUPER", 4: "CTRL", 8: "ALT", 1: "SHIFT"}
 
 
@@ -70,4 +71,4 @@ class Hyprland(Adapter):
         if not dispatcher.startswith(("HL.", "function", "__lua")):
             return f"{dispatcher} {argument}".strip()
         known = re.fullmatch(r"HL\.Dispatcher\((\w+)\)", dispatcher)
-        return f"No description ({known[1]})" if known else "No description"
+        return f"{NO_DESCRIPTION} ({known[1]})" if known else NO_DESCRIPTION

@@ -2,6 +2,9 @@
 
 import json
 import os
+import shutil
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -36,7 +39,7 @@ class Desktop:
 
     @property
     def loaded(self):
-        text = (self.home / ".config/hypr/hyprland.lua").read_text()
+        text = (self.home / ".config/hypr/hyprland.lua").read_text(errors="replace")
         return setup.LINE in text and (self.home / ".config/keynudge/hyprland.lua").exists()
 
     def __call__(self, *command):
@@ -70,7 +73,7 @@ class Desktop:
 
     def check(self, path):
         """What the copy of the config records when Hyprland checks it."""
-        text = Path(path).read_text()
+        text = Path(path).read_text(errors="replace")
         record = path.replace(".lua", ".txt")
         with open(record, "w") as file:
             file.write("SUPER + K\tKeybindings\n")
@@ -140,6 +143,9 @@ SHELLS = [
     '{"bar": {"plugins": []}, "version": 1}',
     '{"text": "\\"plugins\\": []", "plugins": ["a"]}',
     "{}",
+    '{"plugins": [], "version": 1}',
+    '{"plugins":[],"version":1}',
+    '{"plugins": []}',
 ]
 
 
@@ -386,3 +392,88 @@ def test_background_is_saved_and_the_file_made_if_needed(home, desktop):
     make(home, desktop).set_background("glassy")
     settings, _ = config.load(home / ".config/keynudge/config.toml")
     assert settings.background == "glassy"
+
+
+# --- found in review
+
+
+@pytest.mark.parametrize("fault", ["reload", "binds", "configerrors", "slow"])
+def test_remove_never_puts_keynudge_back(home, desktop, fault):
+    before = files(home)
+    make(home, desktop).install()
+
+    def run(*command):
+        if fault == "slow" and command[1] == "reload":
+            time.sleep(3)
+        if fault == "binds" and command[1] == "binds":
+            return "[{broken"
+        if fault == command[1]:
+            raise ReadError("no answer")
+        return desktop(*command)
+
+    assert make(home, run).uninstall().status in ("live", "tested")
+    assert files(home) == before
+
+
+def test_setup_with_an_unreadable_list_of_hotkeys(home, desktop):
+    before = files(home)
+
+    def run(*command):
+        return "[{broken" if command[1] == "binds" else desktop(*command)
+
+    assert make(home, run).install().status == "tested"
+    make(home, run).uninstall()
+    assert files(home) == before
+
+
+def test_remove_after_the_state_was_lost(home, desktop):
+    before = files(home)
+    make(home, desktop).install()
+    shutil.rmtree(home / ".local/state/keynudge")
+    make(home, desktop).uninstall()
+    assert files(home) == before
+
+
+def test_the_state_folder_does_not_depend_on_the_session(home, desktop, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(home / "elsewhere"))
+    assert make(home, desktop).state == home / ".local/state/keynudge"
+
+
+def test_a_config_that_is_not_utf8(home, desktop):
+    path = home / ".config/hypr/hyprland.lua"
+    path.write_bytes(HYPR.encode() + b"-- caf\xe9\n")
+    before = files(home)
+    assert make(home, desktop).dry_run().status == "live"
+    assert make(home, desktop).install().status == "live"
+    make(home, desktop).uninstall()
+    assert files(home) == before
+
+
+def test_background_in_a_file_that_cannot_be_changed_safely(home, desktop):
+    settings = home / ".config/keynudge/config.toml"
+    settings.parent.mkdir(parents=True)
+    for text in (b'look = "dark"\n', b"# caf\xe9\n"):
+        settings.write_bytes(text)
+        with pytest.raises(Refused, match="by hand"):
+            make(home, desktop).set_background("glassy")
+        assert settings.read_bytes() == text
+
+
+@pytest.mark.skipif(not shutil.which("lua"), reason="needs lua")
+def test_the_module_notices_when_super_k_is_given_away(home, tmp_path):
+    module = Path(setup.__file__).parents[2] / "ui/hyprland.lua"
+    stub = """
+        local nothing = function() end
+        hl = { bind = nothing, unbind = nothing, on = nothing, layer_rule = nothing }
+        local k = dofile(arg[1])
+        hl.bind("SUPER + K", nothing, { description = "Keybindings" })
+        io.write(tostring(k.taken), " ")
+        hl.unbind("SUPER + K")
+        hl.bind("SUPER + K", nothing, { description = "Mine" })
+        io.write(tostring(k.taken))
+    """
+    (tmp_path / "stub.lua").write_text(stub)
+    done = subprocess.run(
+        ["lua", tmp_path / "stub.lua", module], capture_output=True, text=True, check=True
+    )
+    assert done.stdout == "true false"

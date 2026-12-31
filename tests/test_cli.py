@@ -1,9 +1,11 @@
 import json
+import time
 
 import pytest
 from conftest import COMMANDS, FakeRun
 
 from keynudge import cli
+from keynudge.adapters.base import start_command
 from keynudge.adapters.ghostty import Ghostty
 from keynudge.adapters.hyprland import Hyprland
 from keynudge.adapters.tmux import Tmux
@@ -316,11 +318,13 @@ def test_background_is_saved(run, home):
     assert 'background = "glassy"' in (home / ".config/keynudge/config.toml").read_text()
 
 
-def test_config_makes_the_file_and_opens_it(run, home):
+def test_config_makes_the_file_and_opens_it(run, home, monkeypatch):
     path = home / ".config/keynudge/config.toml"
-    desktop = Recorder({("omarchy-launch-editor", str(path)): ""})
-    code, out, _ = run("config", run=desktop)
+    started = []
+    monkeypatch.setattr(cli, "start_command", lambda *command: started.append(command))
+    code, out, _ = run("config")
     assert code == 0
+    assert started == [("omarchy-launch-editor", str(path))]
     assert path.exists()
     assert str(path) in out
 
@@ -404,3 +408,59 @@ def test_doctor_tells_when_the_module_failed(run, omarchy, monkeypatch):
 
     _, out, _ = run("doctor", run=Broken({}))
     assert "cannot open file" in out
+
+
+def test_an_editor_is_not_stopped_or_waited_for(tmp_path):
+    started = time.monotonic()
+    start_command("sh", "-c", f"sleep 0.3; touch {tmp_path}/still-running")
+    assert time.monotonic() - started < 0.2
+    time.sleep(0.6)
+    assert (tmp_path / "still-running").exists()
+
+
+@pytest.mark.parametrize("command", ["setup", "remove"])
+def test_a_cut_off_change_is_undone_before_looking(run, omarchy, command):
+    """Otherwise the answer is about files that are about to be put back."""
+    asked = []
+    original = cli.Setup.repair
+    cli.Setup.repair = lambda self: asked.append("repair") or original(self)
+    look = "installation" if command == "setup" else "removal"
+    before = getattr(cli.Setup, look)
+    setattr(cli.Setup, look, lambda self: asked.append("look") or before(self))
+    try:
+        run(command, "--yes")
+    finally:
+        cli.Setup.repair = original
+        setattr(cli.Setup, look, before)
+    assert asked[:2] == ["repair", "look"]
+
+
+def test_background_dry_run(run, home):
+    code, out, _ = run("background", "glassy", "--dry-run")
+    assert code == 0 and "glassy" in out
+    assert not (home / ".config/keynudge").exists()
+
+
+def test_the_screen_starts_a_repair_that_outlives_it(run, home, monkeypatch):
+    """Putting shell.json back unloads the screen, which stops everything it started."""
+    started = []
+    monkeypatch.setattr(cli, "start_command", lambda *command: started.append(command))
+    run("palette", "--json")
+    assert started == []
+    state = home / ".local/state/keynudge"
+    state.mkdir(parents=True)
+    (state / "pending.json").write_text("{}")
+    _, out, _ = run("palette", "--json")
+    assert started[0][-1] == "repair"
+    assert (state / "pending.json").exists()
+    assert "being undone" in json.loads(out)["messages"][0]
+
+
+def test_repair(run, home):
+    code, out, _ = run("repair")
+    assert code == 0 and "nothing to repair" in out.lower()
+    state = home / ".local/state/keynudge"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "pending.json").write_text("{}")
+    _, out, _ = run("repair")
+    assert "damaged" in out

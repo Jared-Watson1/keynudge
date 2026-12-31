@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -40,6 +41,20 @@ def run_command(*command: str) -> str:
     return output
 
 
+def start_command(*command: str) -> None:
+    """Start a program that stays open, such as an editor, without waiting for it."""
+    try:
+        subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as error:
+        raise ReadError(f"{command[0]} could not be started: {error.strerror}") from None
+
+
 class Adapter:
     """Reads the hotkeys of one app. Adapters never write files."""
 
@@ -57,7 +72,15 @@ class Adapter:
         return shutil.which(self.program) is not None
 
     def has_config(self) -> bool:
-        return any((Path.home() / file).exists() for file in self.files)
+        return any(path.exists() for path in self.config_files())
+
+    def config_files(self) -> list[Path]:
+        home, moved = Path.home(), os.environ.get("XDG_CONFIG_HOME")
+        paths = [home / file for file in self.files]
+        if moved:
+            inside = [file for file in self.files if file.startswith(".config/")]
+            paths += [Path(moved) / file.removeprefix(".config/") for file in inside]
+        return list(dict.fromkeys(paths))
 
     def read(self) -> Reading:
         """Every hotkey the app reports. Raises ReadError if the app does not answer."""

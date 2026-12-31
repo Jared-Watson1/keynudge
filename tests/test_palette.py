@@ -20,7 +20,7 @@ RECORDS = "\n".join(
     for record in [
         ("SUPER + K       → Keybindings", "lua", 'hl.dsp.global("omarchy:menu")'),
         ("SUPER + W / SUPER + Q  → Close window", "lua", "hl.dsp.window.close()"),
-        ("SUPER + 3  → Workspace", "exec", "echo a\tb"),
+        ("SUPER + 3  → Switch to workspace 3", "exec", "echo a\tb"),
         ("SUPER + C  → Universal copy", "", ""),
         ("XF86AUDIORAISEVOLUME → Volume up", "exec", "volume up"),
         ("nonsense", "exec", "rm"),
@@ -110,13 +110,29 @@ def test_keys_with_two_actions_cannot_run(make):
     hotkeys = make(Hyprland).read().hotkeys
     twice = [h for h in hotkeys if str(h.keys) == "ALT+TAB"]
     assert len(twice) > 1
-    assert palette.runnable(hotkeys, "ALT + TAB → Focus\texec\tx", US) == {}
+    assert palette.runnable(hotkeys, "ALT + TAB → Focus on next window\texec\tx", US) == {}
 
 
 def test_two_records_for_the_same_keys_cannot_run(make):
     hotkeys = make(Hyprland).read().hotkeys
-    records = "SUPER + W → Close\texec\ta\nSUPER + W → Other\texec\tb"
+    records = "SUPER + W → Close window\texec\ta\nSUPER + W → Close window\texec\tb"
     assert palette.runnable(hotkeys, records, US) == {}
+
+
+def test_a_record_with_another_name_never_runs(make):
+    """Omarchy can list other keys than the ones that are pressed."""
+    hotkeys = make(Hyprland).read().hotkeys
+    assert palette.runnable(hotkeys, "SUPER + W → Delete everything\texec\tx", US) == {}
+
+
+def test_a_hotkey_without_a_description_never_runs(make):
+    bind = {"key": "x", "keycode": 0, "catch_all": False, "modmask": 64, "submap": ""}
+    bind |= {"description": "", "dispatcher": "function: 0x1", "arg": "1"}
+    bind |= {"release": False, "non_consuming": False}
+    answer = {("hyprctl", "binds", "-j"): json.dumps([bind])}
+    hotkeys = make(Hyprland, answer).read().hotkeys
+    record = f"SUPER + X → {hotkeys[0].action}\texec\tx"
+    assert palette.runnable(hotkeys, record, US) == {}
 
 
 # --- the look

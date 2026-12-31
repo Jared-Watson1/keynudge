@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from contextlib import suppress
 
 from keynudge.adapters.base import ReadError, Run
+from keynudge.adapters.hyprland import NO_DESCRIPTION
 from keynudge.core.clash import Overlap, overlaps
 from keynudge.core.config import Config
 from keynudge.core.keys import BadKeys, Keymap, Keys, parse, spelling
@@ -83,24 +84,30 @@ def explain(overlap: Overlap) -> str:
 def runnable(hotkeys: Sequence[Hotkey], records: str, keymap: Keymap) -> Records:
     """The desktop hotkeys whose action Omarchy's own list knows how to run.
 
-    Its records are matched by keys. When two hotkeys or two records have the same
-    keys, it is not certain which one would run, so neither can.
+    Its records are matched by keys and by description, as it can list other keys than
+    the ones that are pressed. When two hotkeys or two records have the same keys, it is
+    not certain which one would run, so neither can. The descriptions are translated in
+    other languages than English, and those have no match.
     """
-    known: dict[str, set[tuple[str, str]]] = {}
+    known: dict[tuple[str, str], set[tuple[str, str]]] = {}
     for record in records.splitlines():
         shown, _, rest = record.partition("\t")
         dispatcher, _, argument = rest.partition("\t")
-        for chord in shown.rpartition("→")[0].split(" / "):
+        chords, _, description = shown.partition("→")
+        for chord in chords.split(" / "):
             held, plus, key = chord.strip().rpartition(" + ")
             with suppress(BadKeys):
                 keys = parse(f"{'+'.join(held.split())}{'+' if plus else ''}{key}", keymap)
-                known.setdefault(str(keys), set()).add((dispatcher, argument))
+                known.setdefault((str(keys), description.strip()), set()).add(
+                    (dispatcher, argument)
+                )
     desktop = [h for h in hotkeys if h.app == "hyprland"]
     count = Counter(str(h.keys) for h in desktop)
     found = {}
     for hotkey in desktop:
-        actions = known.get(str(hotkey.keys), set())
-        if len(actions) == 1 and count[str(hotkey.keys)] == 1 and not hotkey.mode:
+        actions = known.get((str(hotkey.keys), hotkey.action), set())
+        described = not hotkey.action.startswith(NO_DESCRIPTION)
+        if described and len(actions) == 1 and count[str(hotkey.keys)] == 1 and not hotkey.mode:
             [action] = actions
             if all(action):
                 found[hotkey.id] = action

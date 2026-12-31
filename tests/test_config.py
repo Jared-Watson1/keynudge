@@ -1,3 +1,5 @@
+import tomllib
+
 import pytest
 
 from keynudge.core import config
@@ -127,3 +129,37 @@ def test_set_in_any_file(tmp_path, before):
     assert settings.background == "opaque"
     for line in before.splitlines():
         assert line in text or line.startswith("background")
+
+
+# --- found in review
+
+
+def test_a_section_after_a_setting_with_its_name(tmp_path):
+    settings, messages = load(tmp_path, 'look = "dark"\n[look]\ncorners = 3\n')
+    assert settings.corners == 3
+    assert messages
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        "[ look ]\ncorners = 3\n",
+        '["look"]\ncorners = 3\n',
+        "look.corners = 3\n",
+        "look = {corners = 3}\n",
+        '[look]\n"background" = "opaque"\n',
+        'look = "dark"\n',
+        'text = """\n[look]\n"""\n',
+    ],
+)
+def test_set_changes_nothing_else_or_gives_up(before):
+    text = config.with_background(before, "glassy")
+    if text is not None:
+        wanted = tomllib.loads(before)
+        wanted.setdefault("look", {})["background"] = "glassy"
+        assert tomllib.loads(text) == wanted
+
+
+def test_set_keeps_comments_and_line_endings():
+    before = '[look]\r\nbackground = "opaque"  # don\'t touch\r\ncorners = 3\r\n'
+    assert config.with_background(before, "glassy") == before.replace("opaque", "glassy")

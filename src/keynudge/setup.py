@@ -27,6 +27,8 @@ LINE = (
     '"/.config/keynudge/hyprland.lua") -- added by Keynudge'
 )
 ENTRY = json.dumps({"id": PLUGIN})
+# The space before the colon tells a list we made from one that was there.
+_OWN_LIST = f'"plugins" : [{ENTRY}]'
 DEFAULT_SHELL = Path("/usr/share/omarchy/config/omarchy/shell.json")
 
 _DEFAULTS = re.compile(r"^[ \t]*require\s*\(?\s*[\"']default\.hypr\.omarchy[\"']", re.MULTILINE)
@@ -107,7 +109,7 @@ def with_entry(text: str) -> str | None:
     place = _plugins(text)
     if place is None:
         start = text.index("{") + 1
-        return f'{text[:start]}"plugins": [{ENTRY}]{"," if data else ""}{text[start:]}'
+        return f"{text[:start]}{_OWN_LIST}{',' if data else ''}{text[start:]}"
     start, _ = place
     items = _items(text, start)
     if not items:
@@ -127,7 +129,7 @@ def without_entry(text: str) -> str:
     if not ours:
         return text
     for tail in (",", ""):
-        own_list = f'"plugins": [{ENTRY}]{tail}'
+        own_list = _OWN_LIST + tail
         start = text.index("{") + 1
         if text.startswith(own_list, start):
             return text[:start] + text[start + len(own_list) :]
@@ -181,7 +183,8 @@ class Setup:
         self.settings = self.folder / "config.toml"
         self.hypr = home / ".config/hypr/hyprland.lua"
         self.shell = home / ".config/omarchy/shell.json"
-        self.state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "keynudge"
+        # The same in every session, so that a text console finds what the desktop wrote.
+        self.state = home / ".local/state/keynudge"
 
     def writer(self) -> Writer:
         return Writer(
@@ -299,9 +302,9 @@ class Setup:
 
     def _record(self, path: Path, text: str) -> list[str]:
         record = path.with_suffix(".txt")
-        path.write_text(_RECORDER.format(path=json.dumps(str(record))) + text)
+        path.write_bytes(_bytes(_RECORDER.format(path=json.dumps(str(record))) + text))
         self.run("Hyprland", "--verify-config", "-c", str(path))
-        return record.read_text().splitlines()
+        return _text(record.read_bytes()).splitlines()
 
     # --- remove
 
@@ -315,7 +318,13 @@ class Setup:
         shell = _read(self.shell)
         if shell and self.writer().created(self.shell) and self._entry_only(None, shell):
             edits[-1] = Edit(self.shell, shell, None)  # there was none before setup
-        for path in self.writer().known():
+        # By name as well, in case the list of what was written is lost.
+        named = [
+            self.plugin / Path(name).relative_to("omarchy")
+            for name in screen_files()
+            if name != "hyprland.lua"
+        ]
+        for path in dict.fromkeys([*self.writer().known(), self.module, *named]):
             edits.append(Edit(path, _read(path), None))
         if _read(self.settings) == config.TEMPLATE.encode():
             edits.append(Edit(self.settings, _read(self.settings), None))
@@ -330,18 +339,26 @@ class Setup:
             restored=lambda: self._reload(),
             prune=[self.plugin, self.folder],
             reset=True,
+            keep=True,  # removing always works, whatever state the desktop is in
         )
 
     # --- the settings file
 
     def set_config(self, text: str) -> Answer:
-        edit = Edit(self.settings, _read(self.settings), text.encode())
+        edit = Edit(self.settings, _read(self.settings), _bytes(text))
         return self.writer().apply([edit], confirm=lambda: Answer("live"))
 
     def set_background(self, name: str) -> Answer:
         old = _read(self.settings)
         before = config.TEMPLATE if old is None else _text(old)
-        return self.set_config(config.with_background(before, name))
+        try:
+            before.encode()
+            text = config.with_background(before, name)
+        except UnicodeEncodeError:
+            text = None
+        if text is None:
+            raise Refused(f"{self.settings} is written in a way that has to be changed by hand")
+        return self.set_config(text)
 
     def repair(self) -> list[str]:
         """Undo a change that was cut off, and let the desktop read the old files."""
@@ -366,7 +383,7 @@ class Setup:
                 "errors": set(self._hyprctl("configerrors").splitlines()),
                 "shell": "omarchy:" in self._hyprctl("globalshortcuts"),
             }
-        except ReadError:
+        except (ReadError, ValueError):
             return None
 
     def _hotkeys(self) -> list[str]:
@@ -449,9 +466,7 @@ class Setup:
         def ready() -> str:
             return "" if self.module_state()[0] == "nil" else "the module is still loaded"
 
-        answer = self._confirm(before, ready)
-        # Without Keynudge is the state to be in, also when something else is wrong.
-        return Answer("tested", answer.message) if answer.status == "failed" else answer
+        return self._confirm(before, ready)
 
 
 _NOT_TAKEN = (
