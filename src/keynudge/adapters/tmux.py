@@ -23,7 +23,7 @@ class Tmux(Adapter):
         prefix = prefixes[0] or prefixes[1]
         for keys, action in zip(prefixes, ("Prefix", "Second prefix"), strict=True):
             if keys:
-                self.add(reading, keys, action)
+                self.add(reading, keys, action, leader=True)
 
         for line in self._list():
             table, key, action = self._split(line)
@@ -57,7 +57,8 @@ class Tmux(Adapter):
         return (old[1], old[2], old[3]) if old else ("", "", "")
 
     def _prefix(self, reading: Reading, option: str) -> Keys | None:
-        value = self.run("tmux", "show-options", "-gv", option).strip()
+        # Unlike list-keys, show-options does not start a server by itself.
+        value = self.run("tmux", "start-server", ";", "show-options", "-gv", option).strip()
         if value in ("", "None"):
             return None
         try:

@@ -47,7 +47,7 @@ class Hyprland(Adapter):
         for bind in binds:
             try:
                 keys = self._keys(bind)
-                action = bind["description"] or self._unnamed(bind["dispatcher"])
+                action = bind["description"] or self._unnamed(bind["dispatcher"], bind["arg"])
                 mode, release = bind["submap"], bind["release"]
                 passes_on = bind["non_consuming"]
             except (KeyError, TypeError, AttributeError, BadKeys):
@@ -65,6 +65,9 @@ class Hyprland(Adapter):
         return Keys((Combo(key.key, key.mods | held),))
 
     @staticmethod
-    def _unnamed(dispatcher: str) -> str:
+    def _unnamed(dispatcher: str, argument: str) -> str:
+        """The older config format says what runs. The Lua format only gives the kind."""
+        if not dispatcher.startswith(("HL.", "function", "__lua")):
+            return f"{dispatcher} {argument}".strip()
         known = re.fullmatch(r"HL\.Dispatcher\((\w+)\)", dispatcher)
         return f"No description ({known[1]})" if known else "No description"

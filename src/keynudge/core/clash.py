@@ -67,7 +67,7 @@ def _forbidden(keys: Keys, mode: str) -> str:
         return ""
     if last.mods == {"CTRL"} and last.key in _TERMINAL_CONTROL:
         return "reserved by terminals"
-    typed = len(last.key) == 1 or last.key in _TYPING or re.fullmatch(r"KP_.+", last.key)
+    typed = len(last.key) == 1 or last.key in _TYPING or last.key.startswith(("KP_", "DEAD_"))
     if typed and last.mods <= {"SHIFT"}:
         return "needed for typing"
     return ""
@@ -85,6 +85,10 @@ def judge(hotkey: Hotkey, new: Keys, everything: Iterable[Hotkey]) -> Verdict:
 def _judge(hotkey: Hotkey, new: Keys, others: list[Hotkey]) -> Verdict:
     if new == hotkey.keys:
         return Verdict("free")
+    if hotkey.leader:
+        return Verdict("blocked", "other hotkeys start with these keys")
+    if new.steps[:-1] != hotkey.keys.steps[:-1]:
+        return Verdict("blocked", "only the last key of a sequence can change")
     if reason := _forbidden(new, hotkey.mode):
         return Verdict("blocked", reason)
     moved = replace(hotkey, keys=new)
@@ -93,7 +97,8 @@ def _judge(hotkey: Hotkey, new: Keys, others: list[Hotkey]) -> Verdict:
         return Verdict("free")
     if len(used_by) == 1 and used_by[0].app == hotkey.app:
         swapped = replace(used_by[0], keys=hotkey.keys)
-        if not any(_clash(swapped, h) for h in others if h.id != swapped.id):
+        fits = not swapped.leader and not _forbidden(swapped.keys, swapped.mode)
+        if fits and not any(_clash(swapped, h) for h in others if h.id != swapped.id):
             return Verdict("swap", "used in the same app", used_by)
     return Verdict("blocked", "already used", used_by)
 
@@ -110,7 +115,7 @@ def _suggest(hotkey: Hotkey, new: Keys, others: list[Hotkey], limit: int = 2) ->
     choices.sort(key=lambda mods: (len(mods ^ wanted.mods), len(mods)))
     found = []
     for mods in choices:
-        keys = Keys((*new.steps[:-1], Combo(wanted.key, mods)))
+        keys = Keys((*hotkey.keys.steps[:-1], Combo(wanted.key, mods)))
         if keys != hotkey.keys and _judge(hotkey, keys, others).status == "free":
             found.append(keys)
             if len(found) == limit:
@@ -138,6 +143,6 @@ def overlaps(hotkeys: Iterable[Hotkey]) -> list[Overlap]:
             hidden = [h for h in group if takes and _in_front(same_app[0], h)]
             if hidden:
                 found.append(Overlap("hidden", keys, mode, same_app, hidden))
-            elif len({h.action for h in same_app if not h.on_release}) > 1:
+            elif len([h for h in same_app if not h.on_release]) > 1:
                 found.append(Overlap("together", keys, mode, same_app))
     return found

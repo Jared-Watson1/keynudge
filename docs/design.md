@@ -108,6 +108,7 @@ A key press travels one path, and the first match takes it: **desktop, then term
 - All spellings are compared in one form: `M-Enter`, `ALT + RETURN` and `alt+enter` are equal. Key codes are resolved with the active keyboard layout.
 - Common shell keys (Alt + B, Alt + F, Ctrl + R and so on) ship as a reference list and count as used.
 - Some hotkeys pass the keys on: Hyprland can run an action without taking the keys, and Ghostty can send the same keys to the program inside. They hide nothing, but still count as used.
+- In a sequence such as Ctrl + Space, C only the last key can change, and the key that starts it cannot be moved or swapped by itself.
 - Existing overlaps are listed, never blocked. One app running two actions on the same keys is listed too. Typical examples: Ghostty and tmux on Ctrl + Alt + arrows and on Alt + number, the desktop and Ghostty on Super + Ctrl + Shift + arrows.
 
 ## Which apps
@@ -203,7 +204,7 @@ class Adapter:
     def confirm(self, changes) -> Confirmed: ...        # live, tested only, or failed
 ```
 
-A `Hotkey` has an `id`, `action`, `app`, `keys`, `mode`, `source` (file and line when known), `on_release`, `passes_on` and `editable`. The id comes from the app, the action name and the original keys, so it stays the same after a change.
+A `Hotkey` has an `id`, `action`, `app`, `keys`, `mode`, `source` (file and line when known), `on_release`, `passes_on`, `leader` (it only starts a sequence, like a tmux prefix) and `editable`. The id comes from the app, the action name and the original keys, so it stays the same after a change.
 
 **How each app is changed**
 

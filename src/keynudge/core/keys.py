@@ -7,9 +7,11 @@ and shifted symbols depend on the keyboard layout, which a `Keymap` describes.
 
 from __future__ import annotations
 
+import ctypes
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import cache
 
 MODIFIERS = ("SUPER", "CTRL", "ALT", "SHIFT")
 
@@ -61,6 +63,9 @@ _US_NAMED = {
     116: "DOWN", 117: "PAGEDOWN", 118: "INSERT", 119: "DELETE", 107: "PRINT",
     **{66 + n: f"F{n}" for n in range(1, 11)}, 95: "F11", 96: "F12",
 }  # fmt: skip
+
+_MAIN_KEYS = (*range(10, 22), *range(24, 36), *range(38, 50), *range(51, 62))
+_KEY_NEXT_TO_SHIFT = (94,)
 
 # Ghostty can name a key by its position. These are the names that differ from the symbol.
 _POSITIONS = {
@@ -166,31 +171,66 @@ class Keymap:
         """Read the output of `xkbcli compile-keymap`."""
         keycodes, _, symbols = text.partition("xkb_symbols")
         by_name = {n: int(c) for n, c in re.findall(r"<(\w+)>\s*=\s*(\d+)\s*;", keycodes)}
-        codes: dict[int, str] = {}
-        shifted: dict[str, str] = {}
+        levels: dict[int, list[str]] = {}
         for match in re.finditer(r"key\s*<(\w+)>\s*\{(.*?)\}\s*;", symbols, re.DOTALL):
-            levels = re.search(r"(?:^|=)\s*\[([^\]]*)\]", match[2])
-            if match[1] not in by_name or not levels:
-                continue
-            names = [_name(part.strip()) for part in levels[1].split(",")]
-            if names[0] in ("", "NOSYMBOL"):
-                continue
-            codes[by_name[match[1]]] = names[0]
-            if len(names) > 1 and _is_symbol(names[1]) and names[1] != names[0]:
-                shifted.setdefault(names[1], names[0])
-        if not codes:
+            found = re.search(r"(?:^|=)\s*\[([^\]]*)\]", match[2])
+            if match[1] in by_name and found:
+                names = [_name(part.strip()) for part in found[1].split(",")]
+                if names[0] not in ("", "NOSYMBOL"):
+                    levels[by_name[match[1]]] = names
+        if not levels:
             raise BadKeys("no keys found in the keyboard layout")
-        # A symbol with a key of its own never needs Shift.
-        plain = set(codes.values())
-        return cls(codes, {s: k for s, k in shifted.items() if s not in plain})
+
+        # Layouts also describe keys that few keyboards have, and those print symbols such as
+        # "<" without Shift. So the main keys decide, then the key next to the left Shift.
+        plain: set[str] = set()
+        shifted: dict[str, str] = {}
+        for block in (_MAIN_KEYS, _KEY_NEXT_TO_SHIFT):
+            present = [levels[code] for code in block if code in levels]
+            plain |= {names[0] for names in present} - shifted.keys()
+            for names in present:
+                if len(names) > 1 and _is_symbol(names[1]) and names[1] not in plain:
+                    shifted.setdefault(names[1], names[0])
+        return cls({code: names[0] for code, names in levels.items()}, shifted)
 
 
 def _name(raw: str) -> str:
     """The canonical name of a key, before Shift is worked out."""
-    name = raw.upper()
     if len(raw) == 1 and not raw.isspace():
-        return name if len(name) == 1 else raw
-    return _SYMBOLS.get(name) or _ALIASES.get(name, name)
+        return _upper(raw)
+    name = raw.upper()
+    return _SYMBOLS.get(name) or _ALIASES.get(name) or _letter(raw) or name
+
+
+def _upper(symbol: str) -> str:
+    return symbol.upper() if len(symbol.upper()) == 1 else symbol  # "ß" has no single capital
+
+
+@cache
+def libxkbcommon() -> ctypes.CDLL | None:
+    """The library that knows the name of every symbol. Hyprland needs it too."""
+    try:
+        library = ctypes.CDLL("libxkbcommon.so.0")
+        library.xkb_keysym_from_name.argtypes = [ctypes.c_char_p, ctypes.c_int]
+        library.xkb_keysym_from_name.restype = ctypes.c_uint32
+        library.xkb_keysym_to_utf32.argtypes = [ctypes.c_uint32]
+        library.xkb_keysym_to_utf32.restype = ctypes.c_uint32
+    except (OSError, AttributeError):
+        return None
+    return library
+
+
+@cache
+def _letter(name: str) -> str | None:
+    """The letter a name such as `oslash` or `Cyrillic_ef` stands for."""
+    library = libxkbcommon()
+    if library is None or name.upper().startswith(("KP_", "DEAD_")):
+        return None
+    ignore_case = 1
+    keysym = library.xkb_keysym_from_name(name.encode(errors="ignore"), ignore_case)
+    code = library.xkb_keysym_to_utf32(keysym)
+    symbol = chr(code) if 0x20 < code < 0x110000 else ""
+    return _upper(symbol) if symbol.isprintable() and symbol else None
 
 
 def _is_symbol(name: str) -> bool:
@@ -240,7 +280,7 @@ def parse(text: str, keymap: Keymap = US) -> Keys:
 def parse_tmux(text: str, keymap: Keymap = US) -> Keys:
     """Read `C-M-Up`. An uppercase letter means Shift."""
     key = text.strip()
-    if len(key) > 2 and key[0] == key[-1] == '"':
+    if len(key) > 2 and key[0] == key[-1] and key[0] in "\"'":
         key = key[1:-1]
     mods: set[str] = set()
     while match := re.match(r"([CMS])-(.+)$", key):

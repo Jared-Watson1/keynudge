@@ -23,6 +23,7 @@ class Hotkey:
     mode: str = ""  # keys in a mode or after a prefix are a separate set
     on_release: bool = False
     passes_on: bool = False  # the apps behind it still get the keys
+    leader: bool = False  # only starts a sequence, as a tmux prefix does
     source: Source | None = None
     editable: bool = False
 

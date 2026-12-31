@@ -11,12 +11,12 @@ from keynudge.adapters.tmux import Tmux
 
 @pytest.fixture
 def run(make, capsys):
-    def go(*argv, adapters=None):
+    def go(*argv, adapters=None, layout="us"):
         if adapters is None:
             adapters = [make(a) for a in COMMANDS]
         for adapter in adapters:
             adapter.detect = getattr(adapter, "fake_detect", lambda: True)
-        code = cli.main(list(argv), adapters=adapters)
+        code = cli.main(list(argv), adapters=adapters, layout=layout)
         printed = capsys.readouterr()
         return code, printed.out, printed.err
 
@@ -87,6 +87,7 @@ def test_json_has_a_version_and_every_field(run):
             "mode": "",
             "on_release": False,
             "passes_on": False,
+            "leader": False,
             "source": None,
             "editable": False,
         }
@@ -190,3 +191,22 @@ def test_one_letter_means_a_key_or_a_whole_word(run):
 def test_find_by_the_key_names_people_see(run):
     _, out, _ = run("find", "wheel", "up", "--json", "--app", "tmux")
     assert actions(out) == ["previous-window"]
+
+
+def test_doctor_names_the_layout(run):
+    _, out, _ = run("doctor", layout="fr (azerty)")
+    assert "fr (azerty)" in out
+
+
+def test_unknown_layout_is_never_silent(run):
+    _, out, _ = run("doctor", layout=None)
+    assert "layout could not be read" in out
+    _, _, err = run("find", layout=None)
+    assert "layout could not be read" in err
+    _, out, _ = run("doctor", "--json", layout=None)
+    assert json.loads(out)["layout"] is None
+
+
+def test_unknown_layout_without_hyprland_is_left_to_doctor(run, make):
+    _, _, err = run("find", adapters=[make(Ghostty)], layout=None)
+    assert err == ""

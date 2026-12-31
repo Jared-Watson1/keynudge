@@ -14,8 +14,8 @@ COMMANDS = {
     Hyprland: {("hyprctl", "binds", "-j"): "hyprland/binds.json"},
     Tmux: {
         ("tmux", "list-keys", "-F", LIST_FORMAT): "tmux/list-keys.tsv",
-        ("tmux", "show-options", "-gv", "prefix"): "tmux/prefix.txt",
-        ("tmux", "show-options", "-gv", "prefix2"): "tmux/prefix2.txt",
+        ("tmux", "start-server", ";", "show-options", "-gv", "prefix"): "tmux/prefix.txt",
+        ("tmux", "start-server", ";", "show-options", "-gv", "prefix2"): "tmux/prefix2.txt",
     },
     Ghostty: {("ghostty", "+list-keybinds", "--plain"): "ghostty/list-keybinds.txt"},
 }

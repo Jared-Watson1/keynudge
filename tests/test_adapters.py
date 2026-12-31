@@ -81,7 +81,9 @@ def test_tmux_prefix_keys_are_hotkeys_too(make):
 
 
 def test_tmux_without_second_prefix(make):
-    reading = make(Tmux, {("tmux", "show-options", "-gv", "prefix2"): "None\n"}).read()
+    reading = make(
+        Tmux, {("tmux", "start-server", ";", "show-options", "-gv", "prefix2"): "None\n"}
+    ).read()
     assert not by_keys(reading, "CTRL+B")
     assert reading.problems == []
 
@@ -135,3 +137,43 @@ def test_hyprland_hotkey_that_does_not_take_the_keys(make):
     binds[0]["non_consuming"] = True
     reading = make(Hyprland, {("hyprctl", "binds", "-j"): json.dumps(binds)}).read()
     assert [h.passes_on for h in reading.hotkeys] == [True, False]
+
+
+def ghostty_reading(make, *lines):
+    output = "\n".join(f"keybind = {line}" for line in lines)
+    return make(Ghostty, {("ghostty", "+list-keybinds", "--plain"): output}).read()
+
+
+def test_ghostty_long_sequence_uses_every_key_on_the_way(make):
+    reading = ghostty_reading(make, "ctrl+a>ctrl+b>c=new_tab", "ctrl+a>n=new_window")
+    found = [(str(h.keys), h.mode, h.leader) for h in reading.hotkeys]
+    assert found == [
+        ("CTRL+A", "", True),
+        ("CTRL+A CTRL+B", "CTRL+A", True),
+        ("CTRL+A CTRL+B C", "CTRL+A CTRL+B", False),
+        ("CTRL+A N", "CTRL+A", False),
+    ]
+
+
+def test_ghostty_sequence_in_a_table_stays_in_its_table(make):
+    reading = ghostty_reading(make, "resize/ctrl+a>n=new_tab", "ctrl+a>n=new_window")
+    modes = {h.action: h.mode for h in reading.hotkeys if not h.leader}
+    assert modes == {"New tab": "resize CTRL+A", "New window": "CTRL+A"}
+
+
+def test_ghostty_unconsumed_passes_the_keys_on(make):
+    [hotkey] = ghostty_reading(make, "unconsumed:ctrl+shift+k=copy_to_clipboard").hotkeys
+    assert hotkey.passes_on
+
+
+def test_tmux_prefix_starts_sequences(make):
+    assert by_keys(make(Tmux).read(), "CTRL+SPACE")[0].leader
+
+
+def test_hyprland_older_config_shows_what_runs(make):
+    bind = json.loads(sample("hyprland/binds.json"))[0]
+    bind |= {"description": "", "dispatcher": "exec", "arg": "ghostty --wait"}
+    plain = bind | {"dispatcher": "killactive", "arg": ""}
+    output = {("hyprctl", "binds", "-j"): json.dumps([bind, plain])}
+    actions = [h.action for h in make(Hyprland, output).read().hotkeys]
+    assert actions == ["exec ghostty --wait", "killactive"]

@@ -18,6 +18,7 @@ from keynudge.core.search import search
 
 JSON_VERSION = 1
 OK, ERROR = 0, 1
+_NO_LAYOUT = "The keyboard layout could not be read, so some keys may be shown as on a US keyboard."
 
 
 @dataclass
@@ -44,14 +45,22 @@ def read_apps(adapters: Sequence[Adapter]) -> list[AppReport]:
     return reports
 
 
-def main(argv: Sequence[str] | None = None, adapters: Sequence[Adapter] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    adapters: Sequence[Adapter] | None = None,
+    layout: str | None = None,
+) -> int:
     arguments = _parser().parse_args(argv)
     if adapters is None:
-        keymap, _ = active_keymap(run_command)
+        keymap, layout = active_keymap(run_command)
         adapters = [adapter(keymap=keymap) for adapter in ALL]
     app = getattr(arguments, "app", None)
     reports = read_apps([a for a in adapters if app in (None, a.name)])
     try:
+        hyprland_read = any(r.adapter.name == "hyprland" and r.status == "read" for r in reports)
+        if layout is None and hyprland_read and not arguments.json and arguments.run != _doctor:
+            print(_NO_LAYOUT, file=sys.stderr)
+        arguments.layout = layout
         code = arguments.run(arguments, reports)
         sys.stdout.flush()
     except BrokenPipeError:  # the reader, such as `head`, has seen enough
@@ -122,7 +131,7 @@ def _doctor(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
             }
             for r in reports
         ]
-        _print_json({"apps": apps})
+        _print_json({"layout": arguments.layout, "apps": apps})
         return OK
     for report in reports:
         result = {
@@ -133,6 +142,7 @@ def _doctor(arguments: argparse.Namespace, reports: list[AppReport]) -> int:
         print(f"{report.adapter.label:<10}{result}")
         for problem in report.reading.problems:
             print(f"{'':<10}{problem}")
+    print(f"{'Layout':<10}{arguments.layout}" if arguments.layout else f"\n{_NO_LAYOUT}")
     print("\nKeynudge can only check hotkeys it can read. Other apps may use the same keys.")
     return OK
 
@@ -202,6 +212,7 @@ def _hotkey_json(hotkey: Hotkey) -> dict:
         "mode": hotkey.mode,
         "on_release": hotkey.on_release,
         "passes_on": hotkey.passes_on,
+        "leader": hotkey.leader,
         "source": {"file": source.file, "line": source.line} if source else None,
         "editable": hotkey.editable,
     }

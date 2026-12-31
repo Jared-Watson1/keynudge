@@ -192,3 +192,51 @@ def test_the_desktop_still_hides_tmux_when_the_terminal_passes_keys_on():
 def test_keys_that_are_passed_on_still_count_as_used():
     forwards = replace(hotkey("ghostty", "ALT+ENTER", "Send"), passes_on=True)
     assert judge(CLOSE, parse("ALT+ENTER"), [CLOSE, forwards]).status == "blocked"
+
+
+def sequence(app, *keys, action="Something"):
+    steps = [parse(k) for k in keys]
+    whole = steps[0]
+    for step in steps[1:]:
+        whole += step
+    return hotkey(app, whole, action, mode=" ".join(map(str, steps[:-1])))
+
+
+@pytest.mark.parametrize("first", ["CTRL+TAB", "A", "CTRL+C", "CTRL+J"])
+def test_a_sequence_keeps_its_first_key(first):
+    new_window = sequence("ghostty", "CTRL+A", "N")
+    verdict = judge(new_window, parse(first) + parse("N"), [new_window])
+    assert verdict.status == "blocked"
+    assert "sequence" in verdict.reason
+    assert all(keys.steps[0] == parse("CTRL+A").steps[0] for keys in verdict.suggestions)
+
+
+def test_a_sequence_cannot_become_a_single_press_or_the_reverse():
+    new_window = sequence("ghostty", "CTRL+A", "N")
+    assert judge(new_window, parse("CTRL+J"), [new_window]).status == "blocked"
+    assert judge(CLOSE, parse("CTRL+A") + parse("N"), [CLOSE]).status == "blocked"
+
+
+def test_no_swap_that_puts_the_other_hotkey_on_a_typing_key():
+    select = hotkey("ghostty", "SHIFT+LEFT", "Adjust selection")
+    next_tab = hotkey("ghostty", "CTRL+TAB", "Next tab")
+    verdict = judge(select, next_tab.keys, [select, next_tab])
+    assert verdict.status == "blocked"
+    assert verdict.used_by == [next_tab]
+
+
+def test_a_key_that_starts_sequences_is_not_swapped_or_moved():
+    leader = replace(hotkey("ghostty", "CTRL+A", "Starts a key sequence"), leader=True)
+    window = hotkey("ghostty", "CTRL+SHIFT+N", "New window")
+    assert judge(window, leader.keys, [window, leader]).status == "blocked"
+    assert judge(leader, parse("CTRL+J"), [window, leader]).status == "blocked"
+
+
+def test_two_actions_without_a_description_are_listed():
+    a, b = hotkey("hyprland", "SUPER+T", "No description"), hotkey("hyprland", "SUPER+T", "x")
+    b = replace(b, action="No description")
+    assert [o.kind for o in overlaps([a, b])] == ["together"]
+
+
+def test_dead_keys_are_needed_for_typing():
+    assert judge(CLOSE, parse("dead_acute"), [CLOSE]).status == "blocked"

@@ -46,6 +46,7 @@ class Ghostty(Adapter):
                 continue
             match = _LINE.match(line)
             trigger = _FLAGS.sub("", match["trigger"]) if match else ""
+            unconsumed = bool(match) and "unconsumed:" in match["trigger"]
             table = _TABLE.match(trigger)
             mode = table["table"] if table else ""
             try:
@@ -54,15 +55,21 @@ class Ghostty(Adapter):
                 reading.problems.append(f"hotkey not understood: {line[:120]}")
                 continue
             action = self._readable(match["action"])
-            leader = Keys(keys.steps[:-1])
-            if leader.steps:
+            for count in range(1, len(keys.steps)):
+                leader = Keys(keys.steps[:count])
                 if (mode, leader) not in seen:
-                    self.add(reading, leader, "Starts a key sequence", mode)
+                    self.add(reading, leader, "Starts a key sequence", mode, leader=True)
                     seen.add((mode, leader))
-                mode = str(leader)
+                mode = f"{table['table']} {leader}" if table else str(leader)
             # Ghostty lists Alt + 1 twice: once by symbol and once by position.
             if (mode, keys, action) not in seen:
-                self.add(reading, keys, action, mode, passes_on=_sends(match["action"], keys))
+                self.add(
+                    reading,
+                    keys,
+                    action,
+                    mode,
+                    passes_on=unconsumed or _sends(match["action"], keys),
+                )
                 seen.add((mode, keys, action))
         return reading
 

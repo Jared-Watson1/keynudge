@@ -1,6 +1,6 @@
 import pytest
 
-from keynudge.core.keys import BadKeys, Keymap, Keys, parse, parse_ghostty, parse_tmux
+from keynudge.core.keys import BadKeys, Keymap, Keys, libxkbcommon, parse, parse_ghostty, parse_tmux
 
 FRENCH = """
 xkb_keycodes "evdev" {
@@ -178,3 +178,60 @@ def test_keys_are_hashable():
 )
 def test_pretty_tmux_mouse(text, expected):
     assert parse_tmux(text).pretty() == expected
+
+
+US_WITH_EXTRA_KEYS = """
+xkb_keycodes "evdev" {
+	<AE04> = 13;
+	<AB08> = 59;
+	<LSGT> = 94;
+	<I187> = 187;
+	<I190> = 190;
+};
+xkb_symbols "pc" {
+	key <AE04> { [ 4, dollar ] };
+	key <AB08> { [ comma, less ] };
+	key <LSGT> { [ less, greater, bar, brokenbar ] };
+	key <I187> { [ parenleft ] };
+	key <I190> { [ dollar ] };
+};
+"""
+
+
+def test_extra_keys_do_not_hide_the_need_for_shift():
+    keymap = Keymap.from_xkb(US_WITH_EXTRA_KEYS)
+    assert parse_tmux("M-<", keymap) == parse("ALT + SHIFT + comma", keymap)
+    assert parse_tmux("M-$", keymap) == parse("ALT + SHIFT + 4", keymap)
+
+
+def test_key_next_to_left_shift_counts_when_nothing_else_prints_its_symbols():
+    german = Keymap.from_xkb(
+        "xkb_keycodes { <AD01> = 24; <LSGT> = 94; };"
+        "xkb_symbols { key <AD01> { [ q, Q ] }; key <LSGT> { [ less, greater ] }; };"
+    )
+    assert str(parse_tmux("M-<", german)) == str(parse("ALT + code:94", german)) == "ALT+<"
+    assert str(parse_tmux("M->", german)) == "ALT+SHIFT+<"
+
+
+@pytest.mark.skipif(not libxkbcommon(), reason="libxkbcommon is not installed")
+@pytest.mark.parametrize(
+    "name, symbol",
+    [("oslash", "ø"), ("ssharp", "ß"), ("ecaron", "ě"), ("Cyrillic_ef", "ф"), ("ae", "æ")],
+)
+def test_letters_of_other_alphabets_have_one_form(name, symbol):
+    assert (
+        parse(f"SUPER + {name}") == parse(f"SUPER + {symbol}") == parse_ghostty(f"super+{symbol}")
+    )
+
+
+def test_names_of_special_keys_stay_names():
+    assert [str(parse(k)) for k in ("space", "Tab", "KP_7", "Delete")] == [
+        "SPACE",
+        "TAB",
+        "KP_7",
+        "DELETE",
+    ]
+
+
+def test_tmux_quotes_a_quote_with_the_other_quote():
+    assert str(parse_tmux("'M-\"'")) == "ALT+SHIFT+'"
