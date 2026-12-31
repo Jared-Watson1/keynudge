@@ -1,0 +1,70 @@
+"""The interface every app adapter implements."""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+from collections.abc import Callable
+from typing import ClassVar
+
+from keynudge.core.keys import US, Keymap, Keys
+from keynudge.core.model import Hotkey, Reading
+
+Run = Callable[..., str]
+
+
+class ReadError(Exception):
+    """An app's hotkeys could not be read at all."""
+
+
+def run_command(*command: str) -> str:
+    """Run a command that only reads, and return what it printed."""
+    try:
+        done = subprocess.run(
+            command, capture_output=True, stdin=subprocess.DEVNULL, timeout=5, check=False
+        )
+    except subprocess.TimeoutExpired:
+        raise ReadError(f"{command[0]} did not answer within 5 seconds") from None
+    except OSError as error:
+        raise ReadError(f"{command[0]} could not be started: {error.strerror}") from None
+    output = done.stdout.decode(errors="replace")
+    if done.returncode != 0:
+        lines = (done.stderr.decode(errors="replace") or output).strip().splitlines()
+        raise ReadError(f"{command[0]} failed: {lines[0] if lines else 'no message'}")
+    return output
+
+
+class Adapter:
+    """Reads the hotkeys of one app. Adapters never write files."""
+
+    name: ClassVar[str]
+    label: ClassVar[str]
+    path: ClassVar[tuple[str, ...]]
+    program: ClassVar[str]
+
+    def __init__(self, run: Run = run_command, keymap: Keymap = US) -> None:
+        self.run = run
+        self.keymap = keymap
+
+    def detect(self) -> bool:
+        return shutil.which(self.program) is not None
+
+    def read(self) -> Reading:
+        """Every hotkey the app reports. Raises ReadError if the app does not answer."""
+        raise NotImplementedError
+
+    def add(
+        self, reading: Reading, keys: Keys, action: str, mode: str = "", on_release: bool = False
+    ) -> None:
+        slug = re.sub(r"[^a-z0-9]+", "-", action.lower()).strip("-") or "unnamed"
+        parts = [self.name, mode.lower(), slug, str(keys).lower().replace(" ", ",")]
+        base = unique = ":".join(part for part in parts if part)
+        taken = {hotkey.id for hotkey in reading.hotkeys}
+        count = 1
+        while unique in taken:
+            count += 1
+            unique = f"{base}#{count}"
+        reading.hotkeys.append(
+            Hotkey(unique, action, self.name, keys, self.path, mode, on_release)
+        )

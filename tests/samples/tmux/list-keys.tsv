@@ -1,0 +1,24 @@
+copy-mode-vi	;		send-keys -X jump-again
+copy-mode-vi	v		send-keys -X rectangle-toggle
+copy-mode-vi	C-v		send-keys -X rectangle-toggle
+move	,	Display move menu	if-shell -F "#{pane_floating_flag}" { display-menu -T "#[align=centre]Move" -x P -y P Centre c { move-pane -P centre } '' "Top Left" 1 { move-pane -P top-left } "Top Right" 2 { move-pane -P top-right } "Bottom Left" 3 { move-pane -P bottom-left } "Bottom Right" 4 { move-pane -P bottom-right } '' Top t { move-pane -P top-centre } Bottom b { move-pane -P bottom-centre } Left l { move-pane -P centre-left } Right r { move-pane -P centre-right } }
+move	1	Move pane to top-left corner	move-pane -P top-left
+prefix	Space	Select next layout	next-layout
+prefix	"	Split window vertically	split-window
+prefix	%	Split window horizontally	split-window -h
+prefix	&	Kill current window	confirm-before -p "kill-window #W? (y/n)" kill-window
+prefix	;	Move to the previously active pane	last-pane
+prefix	C	Customize options	customize-mode -Z
+prefix	c	Create window	new-window
+prefix	{	Swap the active pane with the pane above	swap-pane -U
+prefix	DC	Reset so the visible part of the window follows the cursor	refresh-client -c
+prefix	BTab	Switch to a session	new-pane -E -X 0 -Y 0 -x "75%" -y "30%" \; move-pane -P bottom-centre \; switch-mode -ks
+prefix	Up	Select the pane above the active pane	select-pane -U
+prefix	M-1	Set the even-horizontal layout	select-layout even-horizontal
+prefix	C-b	Send the prefix key	send-prefix
+prefix	C-z	Suspend the current client	suspend-client
+root	MouseDown1Pane		select-pane -t = \; send-keys -M
+root	WheelUpStatus		previous-window
+root	M-Enter	Split pane vertically	split-window -v
+root	M-1		select-window -t 1
+root	C-M-Up		select-pane -U
