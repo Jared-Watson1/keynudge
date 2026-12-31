@@ -1,6 +1,6 @@
 # Keynudge design
 
-Status: design accepted, nothing built yet. The three risks under [Still to prove](#still-to-prove) are tested before anything else.
+Status: design accepted, nothing built yet. The three riskiest parts were tested first, see [Phase 0 results](#phase-0-results).
 
 ## Why
 
@@ -45,7 +45,7 @@ It nags, it records typing, it breaks a config, or it grows into a launcher.
 
 Enter changes keys instead of running the action. Running "Close all windows" by accident costs more than opening a popover by accident. This differs from the current Omarchy screen, where Enter runs it.
 
-**Recorder.** A popover that shows the keys as they are pressed, then one line: free, or who uses them. Enter saves, Esc closes. If the keys are used, it offers up to two free ones close by. While it is open, desktop hotkeys are paused, so pressing Super + W records it instead of closing a window.
+**Recorder.** A popover that shows the keys as they are pressed, then one line: free, or who uses them. Enter saves, Esc closes. If the keys are used, it offers up to two free ones close by. While it is open, desktop hotkeys are paused, so pressing Super + W records it instead of closing a window. Hyprland resumes them by itself if the recorder closes, crashes or freezes.
 
 **Nudge.** One line at the bottom right: the action and its keycaps, for four seconds. Pressing Super + K while it shows opens the palette on that hotkey.
 
@@ -73,7 +73,7 @@ No software can promise that nothing will ever go wrong. The design goal is that
 
 2. **No operation removes a hotkey.** The only operations are set, swap, reset and undo. Keynudge's own hotkey can be moved with set but not swapped away, and the new keys must be pressed once within ten seconds or the old ones return.
 3. **Wording stays honest.** Keynudge can only check hotkeys it can read, so it says "No known clash" and never "free everywhere". `keynudge doctor` lists the apps it could not read.
-4. **Dry run.** The new config is tested on a copy with the app's own checker before the real file changes. Known checkers: `Hyprland --verify-config`, `ghostty +validate-config`, `tmux source-file -n`, `foot --check-config`. An app without a checker, or another way to load the config safely in isolation, is look-up only.
+4. **Dry run.** The new config is tested on a copy with the app's own checker before the real file changes. Known checkers: `Hyprland --verify-config`, `ghostty +validate-config`, `tmux source-file -n`, `foot --check-config`. For Hyprland the dry run also loads the module without its safety net and compares the full hotkey list, because the checker alone misses a swallowed error. An app without a checker, or another way to load the config safely in isolation, is look-up only.
 
 ### Making a change
 
@@ -97,7 +97,7 @@ No software can promise that nothing will ever go wrong. The design goal is that
 
 ### Privacy
 
-The mouse and keyboard check runs inside Hyprland. It remembers only the time of the last key press, never which key, and passes on only an action and whether it was done by mouse. Counts stay in `~/.local/state/keynudge/`. Keynudge makes no network requests.
+The mouse and keyboard check runs inside Hyprland. It remembers only that a key or the mouse was used in the last moment, and whether a click was on the bar. Hyprland hands it the key as well, which it ignores and never stores. It passes on only an action and whether it was done by mouse. Counts stay in `~/.local/state/keynudge/`. Keynudge makes no network requests.
 
 ## Clash rules
 
@@ -206,7 +206,7 @@ A `Hotkey` has an `id`, `action`, `app`, `keys`, `mode`, `source` (file and line
 
 **How each app is changed**
 
-- **Hyprland:** a small Lua module, loaded before Omarchy's defaults, swaps the keys as each hotkey is registered. Omarchy's and the user's files stay as they are. This also works for hotkeys whose action is a Lua function and cannot be copied out as text. If the module fails, the load line catches it and the desktop starts as normal.
+- **Hyprland:** a small Lua module, loaded before Omarchy's defaults, swaps the keys as each hotkey is registered. Omarchy's and the user's files stay as they are. This also works for hotkeys whose action is a Lua function and cannot be copied out as text. If the module fails, the load line catches it, records the error and the desktop starts as normal. Changes are read as plain data, never run as code.
 - **tmux:** an owned file loaded last unbinds the old keys and binds the new ones to the same command.
 - **Ghostty:** an owned file loaded last through an optional `config-file` line.
 
@@ -230,12 +230,82 @@ Outside Omarchy, the first version gives the command line only.
 - Tests run on every pull request, using temporary folders and never the contributor's real config.
 - Version numbers follow SemVer. The JSON output and adapter interface carry their own version, so a front end or adapter can tell when it is out of date.
 
-## Still to prove
+## Phase 0 results
 
-These three carry the design, so phase 0 tests them before anything is built.
+Tested on 2026-12-30 with Hyprland 0.57.2, Omarchy 4.6.1 and Quickshell 0.3.2. Everything ran in a nested session, never on a live desktop. The nested session ran inside a sandbox with its own home, runtime folder and process list, and no network or D-Bus. It loaded a full Omarchy config (253 hotkeys) and the real Omarchy bar. Key presses and clicks came from virtual devices connected to the nested session.
 
-1. Telling a mouse action from a keyboard one inside Hyprland. The needed events exist in the 0.57.2 API stubs (`input.keyboard.key`, `workspace.active`, pass-through mouse binds). Timing is untested.
-2. Swapping keys while the config loads, without upsetting `o.rebind`, `hl.unbind` or Omarchy's own keybinding list.
-3. Pausing desktop hotkeys while recording, and always resuming them, even if the palette crashes.
+| Question | Answer |
+|---|---|
+| 1. Tell mouse from keyboard, within 300 ms | **Works, with limits** |
+| 2. Swap keys while the config loads | **Works, with limits** |
+| 3. Pause hotkeys while recording, and always resume | **Works** |
 
-If 1 fails, nudges start with tmux and clicks on the bar only. If 2 fails, only hotkeys that can be written out as text are editable. If 3 fails, keys are typed as text instead of pressed.
+### 1. Mouse or keyboard
+
+Hyprland reports a key press before the workspace change it causes. The watcher keeps one word, "key" or "mouse", for 250 ms after the last press or click, plus whether the click was on the bar. A workspace change is a mouse action only if the click was on the bar.
+
+| 20 workspace switches each | Reported as | Slowest report | Slowest nudge on screen |
+|---|---|---|---|
+| hotkey | keyboard, 20 of 20 | 0.4 ms | none shown |
+| bar click | mouse on bar, 20 of 20 | 2.9 ms | 21 ms |
+| bar click held for 600 ms | mouse on bar, 20 of 20 | 3.0 ms | 14 ms |
+| typing, then a bar click | mouse on bar, 20 of 20 | 2.7 ms | 14 ms |
+| click in a window, then a hotkey | keyboard, 20 of 20 | 0.5 ms | none shown |
+| app opens a window by itself | neither, 20 of 20 | 26 ms | none shown |
+| app opens one just after a click in a window | mouse, not on bar, 20 of 20 | 25 ms | none shown |
+| app opens one just after typing | keyboard, 20 of 20 | 25 ms | none shown |
+
+Bar click times count from letting go of the button. Click and drag still worked, a reload did not cause double reports, and the cost was about 0.02 ms of processor time per key press.
+
+Limits:
+
+- Super + mouse wheel is reported as neither (20 of 20), so it gets no nudge.
+- Only workspace switches were tested. Launching an app can take longer than 250 ms, so phase 3 has to choose and measure a window for each kind of action.
+- Physical mice, touchpads and touchpad swipes were not tested, and neither was a busy machine.
+
+### 2. Swapping keys at load
+
+A small Lua module replaces `hl.bind`, `hl.unbind` and `hl.define_submap` before Omarchy's defaults load. `hyprctl binds -j` was compared before and after each change.
+
+| Case | Result |
+|---|---|
+| plain hotkey, Lua function hotkey, hotkey set with `o.rebind` | only that hotkey moved, the rest were identical |
+| two hotkeys swapped with each other | both moved, the rest were identical |
+| original hotkey removed with `hl.unbind` or replaced with `o.rebind` | the change does nothing, and the user's config wins |
+| Omarchy's own list | correct each time, showing the new keys |
+| pressing the keys | new keys worked, old keys did nothing |
+| load time | about 2 ms more with 48 changes |
+
+Each broken module below was tested with a full session start:
+
+| Broken how | Hotkeys left |
+|---|---|
+| syntax error, module deleted, folder deleted, error halfway, unreadable changes | all 253 original |
+| new keys that Hyprland does not know | 252. All 253 once the module falls back to the original keys, though Hyprland still shows an error |
+| endless loop | 154 to 202. Hyprland's time limit for the whole config runs out, and a module cannot set its own limit |
+
+What this requires:
+
+- Changes are stored as plain data and read by a small loop with a fixed limit. They are never run as code.
+- The module falls back to the original keys whenever the new ones fail.
+- `Hyprland --verify-config` catches unknown keys and endless loops, but not an error that the load line swallows. The dry run therefore also loads the module without that protection and compares the full hotkey list before and after.
+- The load line records its error, so that `keynudge doctor` can show it. Otherwise a broken module is silent.
+
+Limits: hotkeys that act on both press and release (dictation) and hotkeys inside a mode were not tested. Both stay look-up only until they are.
+
+### 3. Pausing hotkeys while recording
+
+| 20 rounds each unless noted | Shortcut inhibitor (Wayland) | Hyprland mode with a heartbeat (chosen) |
+|---|---|---|
+| Super + W reaches the recorder, no window closes | 20 of 20 | 20 of 20 |
+| hotkeys work after closing | 20 of 20 | 20 of 20 |
+| hotkeys work after `kill -9` | 20 of 20, at the first check (under 0.2 s) | 20 of 20, at the first check (under 0.2 s) |
+| recorder frozen (once) | **still paused after 12 s** | back after 3.2 s |
+| config reload while recording (once) | stays paused | stays paused |
+| left open for 12 s (once) | not tested | no hotkey got through |
+
+The recorder window switches on an empty Hyprland mode when it opens. Hyprland ends the mode when the window goes away for any reason, or when the recorder has not checked in for 2.5 seconds. The recorder must not say it is ready until the mode is on. Media keys and the lid switch are paused too while recording.
+
+### Fallbacks
+
+None of the three planned fallbacks is needed. Three narrower ones apply: no nudge when the source is unclear, original keys when a swap fails, and look-up only for the hotkey types not tested yet.
